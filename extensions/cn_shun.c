@@ -1,0 +1,759 @@
+/*
+ * cn_shun.c: SHUN, TEMPSHUN -- silence a user without disconnecting them (the UnrealIRCd behaviour, our way)
+ *
+ *   SHUN [+][%]<nick|user@host|host> [duration] [:reason]    add (a nick becomes *@its-real-ip)
+ *   SHUN -<user@host|host>                                  remove
+ *   SHUN [LIST]                                             list
+ *   TEMPSHUN [+|-]<nick> [:reason]                          shun this connection only, gone when it disconnects
+ *
+ * A shunned user stays connected and can read the channels but every command they send is silently ignored,
+ * with no reply at all (UnrealIRCd does the same, to save traffic). Only PING, PONG, ADMIN and QUIT still work;
+ * UnrealIRCd lets QUIT through no more than we have to, but a polite goodbye costs nothing. The match uses the
+ * real host and the real IP as well as the shown host, and an IP can be a CIDR range (2001:db8:1:2::/64).
+ *
+ * A "%" in front of the mask makes it a soft shun: it only applies to users who are not logged in to services
+ * (UnrealIRCd's %-prefix). Opers and clients in an auth{} block with kline_exempt are never shunned, which is
+ * our "except ban { type shun }".
+ *
+ * Duration: 30m, 12h, 7d, 2w, or a plain number of minutes; 0 = until removed; the default is 1 day, the maximum
+ * one year. The list is network-wide: it travels as ENCAP * SHUN ADD/DEL, every server keeps it in shun.db next
+ * to the running ircd.conf, and a server that links gets the list from its peer. Services can use the same
+ * ENCAP commands, so a services command can sit on top of this.
+ *
+ * Nothing is flagged on the client: the shun is checked against the list at every command, so removing a
+ * shun frees the user at once, and a user who is under another shun stays shunned, with no extra bookkeeping.
+ */
+
+#include "stdinc.h"
+#include "modules.h"
+#include "hook.h"
+#include "client.h"
+#include "ircd.h"
+#include "send.h"
+#include "msg.h"
+#include "parse.h"
+#include "hash.h"
+#include "match.h"
+#include "numeric.h"
+#include "s_conf.h"
+#include "s_newconf.h"
+#include "s_serv.h"
+#include "snomask.h"
+#include "logger.h"
+
+#define CNS_FILE "shun.db"
+#define CNS_DEFAULT_MINUTES (24 * 60)
+#define CNS_MAX_MINUTES (365 * 24 * 60)
+
+static const char cn_shun_desc[] = "SHUN/TEMPSHUN: silence a user (all commands ignored) by mask, network-wide.";
+
+struct shun
+{
+	rb_dlink_node node;
+	char *mask;		/* user@host */
+	char *reason;
+	char *setter;
+	bool soft;		/* only applies to users who are not logged in */
+	time_t set;
+	time_t expires;		/* 0 = until removed */
+};
+
+struct tempshun
+{
+	rb_dlink_node node;
+	struct Client *client;
+};
+
+static rb_dlink_list shuns;
+static rb_dlink_list tempshuns;
+static struct ev_entry *expire_event;
+
+static int modinit(void);
+static void moddeinit(void);
+static void mo_shun(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void me_shun(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void mo_tempshun(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void me_tempshun(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void shun_ignore(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
+static void shun_message_handler(void *);
+static void shun_unknown_command(void *);
+static void shun_client_exit(void *);
+static void shun_server_introduced(void *);
+
+struct Message shun_msgtab = {
+	"SHUN", 0, 0, 0, 0,
+	{mg_unreg, mg_not_oper, mg_ignore, mg_ignore, {me_shun, 2}, {mo_shun, 1}}
+};
+
+struct Message tempshun_msgtab = {
+	"TEMPSHUN", 0, 0, 0, 0,
+	{mg_unreg, mg_not_oper, mg_ignore, mg_ignore, {me_tempshun, 2}, {mo_tempshun, 2}}
+};
+
+mapi_clist_av1 cn_shun_clist[] = { &shun_msgtab, &tempshun_msgtab, NULL };
+
+mapi_hfn_list_av1 cn_shun_hfnlist[] = {
+	{ "message_handler", shun_message_handler },
+	{ "unknown_command", shun_unknown_command },
+	{ "client_exit", shun_client_exit },
+	{ "server_introduced", shun_server_introduced },
+	{ NULL, NULL }
+};
+
+DECLARE_MODULE_AV2(cn_shun, modinit, moddeinit, cn_shun_clist, NULL, cn_shun_hfnlist, NULL, NULL, cn_shun_desc);
+
+/* ---- the list ---- */
+
+static void
+shun_free(struct shun *s)
+{
+	rb_free(s->mask);
+	rb_free(s->reason);
+	rb_free(s->setter);
+	rb_free(s);
+}
+
+static struct shun *
+shun_find_mask(const char *mask, bool soft)
+{
+	rb_dlink_node *ptr;
+
+	RB_DLINK_FOREACH(ptr, shuns.head)
+	{
+		struct shun *s = ptr->data;
+
+		if (s->soft == soft && !irccmp(s->mask, mask))
+			return s;
+	}
+	return NULL;
+}
+
+static bool
+shun_matches(const struct shun *s, struct Client *c)
+{
+	char buf[BUFSIZE];
+	char *host;
+
+	rb_strlcpy(buf, s->mask, sizeof(buf));
+	if ((host = strchr(buf, '@')) == NULL)
+		return false;
+	*host++ = '\0';
+
+	if (!match(buf, c->username))
+		return false;
+	return match(host, c->host) || match(host, c->orighost) || match(host, c->sockhost)
+		|| match_ips(host, c->sockhost);
+}
+
+static bool
+shun_exempt(struct Client *c)
+{
+	return IsOper(c) || IsService(c) || IsExemptKline(c);
+}
+
+/* is this client shunned right now? (a user, local or remote) */
+static bool
+is_shunned(struct Client *c)
+{
+	rb_dlink_node *ptr;
+	time_t now = rb_current_time();
+
+	if (c == NULL || !IsPerson(c) || shun_exempt(c))
+		return false;
+
+	if (MyClient(c))
+	{
+		RB_DLINK_FOREACH(ptr, tempshuns.head)
+		{
+			if (((struct tempshun *) ptr->data)->client == c)
+				return true;
+		}
+	}
+
+	RB_DLINK_FOREACH(ptr, shuns.head)
+	{
+		struct shun *s = ptr->data;
+
+		if (s->expires != 0 && s->expires <= now)
+			continue;
+		if (s->soft && c->user != NULL && !EmptyString(c->user->suser))
+			continue;
+		if (shun_matches(s, c))
+			return true;
+	}
+	return false;
+}
+
+/* ---- the file ---- */
+
+static void
+shun_path(char *path, size_t len)
+{
+	const char *cf = ConfigFileEntry.configfile;
+	const char *slash = cf != NULL ? strrchr(cf, '/') : NULL;
+
+	if (getenv("CN_SHUN_FILE") != NULL)	/* test labs: one list per server sharing one install */
+	{
+		rb_strlcpy(path, getenv("CN_SHUN_FILE"), len);
+		return;
+	}
+	if (slash == NULL)
+		snprintf(path, len, "%s/%s", ircd_paths[IRCD_PATH_ETC], CNS_FILE);
+	else
+		snprintf(path, len, "%.*s/%s", (int)(slash - cf), cf, CNS_FILE);
+}
+
+static void
+shun_save(void)
+{
+	char path[PATH_MAX], tmp[PATH_MAX];
+	rb_dlink_node *ptr;
+	FILE *f;
+
+	shun_path(path, sizeof(path));
+	snprintf(tmp, sizeof(tmp), "%s.new", path);
+	if ((f = fopen(tmp, "w")) == NULL)
+	{
+		ilog(L_MAIN, "cn_shun: cannot write %s", tmp);
+		return;
+	}
+	RB_DLINK_FOREACH(ptr, shuns.head)
+	{
+		struct shun *s = ptr->data;
+
+		fprintf(f, "%d\t%ld\t%ld\t%s\t%s\t%s\n", s->soft ? 1 : 0, (long) s->expires, (long) s->set,
+			s->setter, s->mask, s->reason);
+	}
+	if (fclose(f) != 0 || rename(tmp, path) != 0)
+		ilog(L_MAIN, "cn_shun: cannot replace %s", path);
+}
+
+static void shun_expire(void *);
+static void shun_put(const char *mask, bool soft, time_t expires, time_t set, const char *setter, const char *reason);
+
+static void
+shun_load(void)
+{
+	char path[PATH_MAX], line[BUFSIZE * 2];
+	FILE *f;
+
+	shun_path(path, sizeof(path));
+	if ((f = fopen(path, "r")) == NULL)
+		return;
+	while (fgets(line, sizeof(line), f) != NULL)
+	{
+		char *fld[6], *p = line;
+		int n;
+
+		line[strcspn(line, "\r\n")] = '\0';
+		for (n = 0; n < 5; n++)
+		{
+			fld[n] = p;
+			if ((p = strchr(p, '\t')) == NULL)
+				break;
+			*p++ = '\0';
+		}
+		if (n < 5)
+			continue;
+		fld[5] = p;
+		shun_put(fld[4], atoi(fld[0]) != 0, (time_t) atol(fld[1]), (time_t) atol(fld[2]), fld[3], fld[5]);
+	}
+	fclose(f);
+}
+
+/* ---- adding and removing ---- */
+
+static void
+clean_text(char *s)
+{
+	for (; *s != '\0'; s++)
+		if (*s == '\t' || *s == '\n' || *s == '\r')
+			*s = ' ';
+}
+
+/* Add or replace. Returns true when the list changed (a newer copy replaces an older one, an equal or older
+ * copy of what we already have is ignored, so a burst never undoes a fresh change). */
+static bool
+shun_add(const char *mask, bool soft, time_t expires, time_t set, const char *setter, const char *reason)
+{
+	struct shun *s = shun_find_mask(mask, soft);
+
+	if (s != NULL)
+	{
+		if (set <= s->set)
+			return false;
+		rb_dlinkDelete(&s->node, &shuns);
+		shun_free(s);
+	}
+	s = rb_malloc(sizeof(*s));
+	s->mask = rb_strdup(mask);
+	s->soft = soft;
+	s->expires = expires;
+	s->set = set;
+	s->setter = rb_strdup(setter);
+	s->reason = rb_strdup(reason);
+	clean_text(s->reason);
+	rb_dlinkAdd(s, &s->node, &shuns);
+	return true;
+}
+
+static void
+shun_put(const char *mask, bool soft, time_t expires, time_t set, const char *setter, const char *reason)
+{
+	if (expires != 0 && expires <= rb_current_time())
+		return;
+	(void) shun_add(mask, soft, expires, set, setter, reason);
+}
+
+static bool
+shun_remove(const char *mask)
+{
+	bool found = false;
+	int soft;
+
+	for (soft = 0; soft < 2; soft++)
+	{
+		struct shun *s = shun_find_mask(mask, soft != 0);
+
+		if (s == NULL)
+			continue;
+		rb_dlinkDelete(&s->node, &shuns);
+		shun_free(s);
+		found = true;
+	}
+	return found;
+}
+
+static void
+shun_expire(void *unused)
+{
+	rb_dlink_node *ptr, *next;
+	bool changed = false;
+	time_t now = rb_current_time();
+
+	RB_DLINK_FOREACH_SAFE(ptr, next, shuns.head)
+	{
+		struct shun *s = ptr->data;
+
+		if (s->expires == 0 || s->expires > now)
+			continue;
+		sendto_realops_snomask(SNO_GENERAL, L_ALL, "Shun on %s%s expired", s->soft ? "%" : "", s->mask);
+		rb_dlinkDelete(&s->node, &shuns);
+		shun_free(s);
+		changed = true;
+	}
+	if (changed)
+		shun_save();
+}
+
+/* ---- parsing ---- */
+
+/* minutes, or -1 when this does not look like a duration */
+static long
+parse_duration(const char *str)
+{
+	char *end;
+	long n;
+
+	if (EmptyString(str) || !isdigit((unsigned char) *str))
+		return -1;
+	n = strtol(str, &end, 10);
+	switch (*end)
+	{
+	case '\0': case 'm': case 'M': break;
+	case 's': case 'S': n = (n + 59) / 60; break;
+	case 'h': case 'H': n *= 60; break;
+	case 'd': case 'D': n *= 24 * 60; break;
+	case 'w': case 'W': n *= 7 * 24 * 60; break;
+	default: return -1;
+	}
+	if (end[0] != '\0' && end[1] != '\0')
+		return -1;
+	return n > CNS_MAX_MINUTES ? CNS_MAX_MINUTES : n;
+}
+
+static bool
+mask_too_broad(const char *mask)
+{
+	const char *at = strchr(mask, '@');
+	const char *p;
+
+	/* the host part has to hold something real, so *@* or *@*.* cannot silence the whole network */
+	for (p = at != NULL ? at + 1 : mask; *p != '\0'; p++)
+		if (*p != '*' && *p != '?' && *p != '.')
+			return false;
+	return true;
+}
+
+static void
+format_left(time_t when, char *buf, size_t len)
+{
+	long left;
+
+	if (when == 0)
+	{
+		rb_strlcpy(buf, "until removed", len);
+		return;
+	}
+	left = (long) (when - rb_current_time());
+	if (left < 0)
+		left = 0;
+	if (left >= 86400)
+		snprintf(buf, len, "%ldd %ldh", left / 86400, (left % 86400) / 3600);
+	else if (left >= 3600)
+		snprintf(buf, len, "%ldh %ldm", left / 3600, (left % 3600) / 60);
+	else
+		snprintf(buf, len, "%ldm", (left + 59) / 60);
+}
+
+static void
+shun_list(struct Client *source_p)
+{
+	rb_dlink_node *ptr;
+	int n = 0;
+
+	shun_expire(NULL);
+	RB_DLINK_FOREACH(ptr, shuns.head)
+	{
+		struct shun *s = ptr->data;
+		char left[64];
+
+		format_left(s->expires, left, sizeof(left));
+		sendto_one_notice(source_p, ":SHUN: %s%s (%s, by %s) [%s]", s->soft ? "%" : "", s->mask, left, s->setter, s->reason);
+		n++;
+	}
+	sendto_one_notice(source_p, ":SHUN: %d shun%s", n, n == 1 ? "" : "s");
+}
+
+/* ---- the commands ---- */
+
+static void
+mo_shun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+{
+	const char *tgt, *reason = "No reason";
+	char mask[BUFSIZE], setter[NICKLEN + 1], tmp[BUFSIZE], reason_buf[BUFSIZE];
+	bool soft = false, remove = false;
+	long minutes = CNS_DEFAULT_MINUTES;
+	struct Client *target_p;
+	time_t now = rb_current_time(), expires;
+
+	if (!HasPrivilege(source_p, "oper:kline"))
+	{
+		sendto_one(source_p, form_str(ERR_NOPRIVS), me.name, source_p->name, "kline");
+		return;
+	}
+	if (parc < 2 || !irccmp(parv[1], "LIST"))
+	{
+		shun_list(source_p);
+		return;
+	}
+
+	tgt = parv[1];
+	if (*tgt == '+' || *tgt == '-')
+		remove = *tgt++ == '-';
+	if (*tgt == '%')
+	{
+		soft = true;
+		tgt++;
+	}
+	if (EmptyString(tgt))
+	{
+		sendto_one_notice(source_p, ":SHUN: usage: SHUN [+][%%]<nick|user@host|host> [duration] [:reason]  |  SHUN -<user@host|host>");
+		return;
+	}
+
+	if (strchr(tgt, '@') != NULL)
+		rb_strlcpy(mask, tgt, sizeof(mask));
+	else if (!remove && (target_p = find_named_person(tgt)) != NULL)
+	{
+		if (IsOper(target_p) || IsService(target_p))
+		{
+			sendto_one_notice(source_p, ":SHUN: %s is an oper or a service", target_p->name);
+			return;
+		}
+		snprintf(mask, sizeof(mask), "*@%s", target_p->sockhost);
+	}
+	else if (strpbrk(tgt, ".:*?") != NULL)
+		snprintf(mask, sizeof(mask), "*@%s", tgt);
+	else
+	{
+		sendto_one_numeric(source_p, ERR_NOSUCHNICK, form_str(ERR_NOSUCHNICK), tgt);
+		return;
+	}
+	if (strlen(mask) > 100)
+	{
+		sendto_one_notice(source_p, ":SHUN: mask too long");
+		return;
+	}
+
+	snprintf(setter, sizeof(setter), "%s", source_p->name);
+
+	if (remove)
+	{
+		if (!shun_remove(mask))
+		{
+			sendto_one_notice(source_p, ":SHUN: no shun on %s", mask);
+			return;
+		}
+		shun_save();
+		sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * SHUN DEL %s", mask);
+		sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE, "%s removed the shun on %s", get_oper_name(source_p), mask);
+		ilog(L_MAIN, "SHUN removed %s by %s", mask, get_oper_name(source_p));
+		return;
+	}
+
+	if (mask_too_broad(mask))
+	{
+		sendto_one_notice(source_p, ":SHUN: %s is too broad", mask);
+		return;
+	}
+
+	/* [duration] [:reason]: a second parameter that is not a duration starts the reason; the words of a reason
+	 * typed without the colon are joined */
+	if (parc >= 3)
+	{
+		long m = parse_duration(parv[2]);
+		int first = 2, i;
+
+		if (m >= 0)
+		{
+			minutes = m;
+			first = 3;
+		}
+		reason_buf[0] = '\0';
+		for (i = first; i < parc && parv[i] != NULL; i++)
+		{
+			if (reason_buf[0] != '\0')
+				rb_strlcat(reason_buf, " ", sizeof(reason_buf));
+			rb_strlcat(reason_buf, parv[i], sizeof(reason_buf));
+		}
+		if (reason_buf[0] != '\0')
+			reason = reason_buf;
+	}
+	expires = minutes == 0 ? 0 : now + minutes * 60;
+	rb_strlcpy(tmp, reason, sizeof(tmp));
+	clean_text(tmp);
+
+	if (!shun_add(mask, soft, expires, now, setter, tmp))
+	{
+		sendto_one_notice(source_p, ":SHUN: %s is already shunned", mask);
+		return;
+	}
+	shun_save();
+	sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * SHUN ADD %s%s %ld %ld %s :%s", soft ? "%" : "", mask,
+			   (long) expires, (long) now, setter, tmp);
+	{
+		char left[64];
+
+		format_left(expires, left, sizeof(left));
+		sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE, "%s shunned %s%s (%s) [%s]", get_oper_name(source_p),
+				       soft ? "%" : "", mask, left, tmp);
+	}
+	ilog(L_MAIN, "SHUN added %s by %s [%s]", mask, get_oper_name(source_p), tmp);
+}
+
+/* ENCAP * SHUN ADD <[%]mask> <expires> <set> <setter> :reason   |   ENCAP * SHUN DEL <mask> */
+static void
+me_shun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+{
+	if (!IsServer(source_p) && !(IsPerson(source_p) && (IsOper(source_p) || IsService(source_p))))
+		return;
+
+	if (!irccmp(parv[1], "ADD") && parc >= 7)
+	{
+		const char *mask = parv[2];
+		bool soft = false;
+
+		if (*mask == '%')
+		{
+			soft = true;
+			mask++;
+		}
+		if (strchr(mask, '@') == NULL || strlen(mask) > 100 || mask_too_broad(mask))
+			return;
+		if (shun_add(mask, soft, (time_t) atol(parv[3]), (time_t) atol(parv[4]), parv[5], parv[6]))
+			shun_save();
+	}
+	else if (!irccmp(parv[1], "DEL") && parc >= 3)
+	{
+		if (shun_remove(parv[2]))
+			shun_save();
+	}
+}
+
+static void
+tempshun_set(struct Client *target_p, bool on)
+{
+	rb_dlink_node *ptr, *next;
+
+	RB_DLINK_FOREACH_SAFE(ptr, next, tempshuns.head)
+	{
+		struct tempshun *t = ptr->data;
+
+		if (t->client != target_p)
+			continue;
+		if (!on)
+		{
+			rb_dlinkDelete(&t->node, &tempshuns);
+			rb_free(t);
+		}
+		return;
+	}
+	if (on)
+	{
+		struct tempshun *t = rb_malloc(sizeof(*t));
+
+		t->client = target_p;
+		rb_dlinkAdd(t, &t->node, &tempshuns);
+	}
+}
+
+static void
+mo_tempshun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+{
+	const char *tgt = parv[1], *reason = parc > 2 && !EmptyString(parv[2]) ? parv[2] : "No reason";
+	bool on = true;
+	struct Client *target_p;
+
+	if (!HasPrivilege(source_p, "oper:kline"))
+	{
+		sendto_one(source_p, form_str(ERR_NOPRIVS), me.name, source_p->name, "kline");
+		return;
+	}
+	if (*tgt == '+' || *tgt == '-')
+		on = *tgt++ == '+';
+	if ((target_p = find_named_person(tgt)) == NULL)
+	{
+		sendto_one_numeric(source_p, ERR_NOSUCHNICK, form_str(ERR_NOSUCHNICK), tgt);
+		return;
+	}
+	if (on && (IsOper(target_p) || IsService(target_p) || IsExemptKline(target_p)))
+	{
+		sendto_one_notice(source_p, ":TEMPSHUN: %s cannot be shunned", target_p->name);
+		return;
+	}
+
+	if (MyClient(target_p))
+		tempshun_set(target_p, on);
+	else
+		sendto_one(target_p, ":%s ENCAP %s TEMPSHUN %c%s :%s", get_id(source_p, target_p), target_p->servptr->name,
+			   on ? '+' : '-', get_id(target_p, target_p), reason);
+
+	sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE, "%s %s the temporary shun on %s [%s]", get_oper_name(source_p),
+			       on ? "set" : "removed", target_p->name, reason);
+	ilog(L_MAIN, "TEMPSHUN %c%s by %s [%s]", on ? '+' : '-', target_p->name, get_oper_name(source_p), reason);
+}
+
+static void
+me_tempshun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+{
+	const char *tgt = parv[1];
+	bool on = true;
+	struct Client *target_p;
+
+	if (!IsPerson(source_p) || !(IsOper(source_p) || IsService(source_p)))
+		return;
+	if (*tgt == '+' || *tgt == '-')
+		on = *tgt++ == '+';
+	if ((target_p = find_person(tgt)) == NULL || !MyClient(target_p))
+		return;
+	if (on && (IsOper(target_p) || IsService(target_p) || IsExemptKline(target_p)))
+		return;
+	tempshun_set(target_p, on);
+}
+
+/* ---- the effect ---- */
+
+static void
+shun_ignore(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
+{
+	/* nothing, and nothing is sent back: a shunned client learns nothing from what it types */
+}
+
+static void
+shun_message_handler(void *data_)
+{
+	hook_data *data = data_;
+	struct Client *c = data->client;
+	struct MsgBuf *msgbuf_p = data->arg1;
+	struct MessageEntry *entry = data->arg2;
+	const char *cmd = msgbuf_p->cmd;
+
+	if (c == NULL || !MyClient(c) || !IsPerson(c) || EmptyString(cmd))
+		return;
+	if (!irccmp(cmd, "PING") || !irccmp(cmd, "PONG") || !irccmp(cmd, "ADMIN") || !irccmp(cmd, "QUIT"))
+		return;
+	if (!is_shunned(c))
+		return;
+
+	entry->handler = shun_ignore;
+	entry->min_para = 0;
+}
+
+/* an unknown command from a shunned client gets no "Unknown command" back either */
+static void
+shun_unknown_command(void *data_)
+{
+	hook_data *data = data_;
+
+	if (data->client != NULL && MyClient(data->client) && is_shunned(data->client))
+		*(int *) data->arg2 = 1;
+}
+
+static void
+shun_client_exit(void *data_)
+{
+	hook_data_client_exit *data = data_;
+
+	if (data->target != NULL && MyClient(data->target))
+		tempshun_set(data->target, false);
+}
+
+/* a server that links gets the list from us */
+static void
+shun_server_introduced(void *data_)
+{
+	hook_data_client *data = data_;
+	struct Client *target_p = data->target;
+	rb_dlink_node *ptr;
+	time_t now = rb_current_time();
+
+	if (data->client != &me || target_p == NULL || !IsServer(target_p))
+		return;
+
+	RB_DLINK_FOREACH(ptr, shuns.head)
+	{
+		struct shun *s = ptr->data;
+
+		if (s->expires != 0 && s->expires <= now)
+			continue;
+		sendto_one(target_p, ":%s ENCAP %s SHUN ADD %s%s %ld %ld %s :%s", me.id, target_p->name, s->soft ? "%" : "",
+			   s->mask, (long) s->expires, (long) s->set, s->setter, s->reason);
+	}
+}
+
+static int
+modinit(void)
+{
+	shun_load();
+	expire_event = rb_event_add("cn_shun_expire", shun_expire, NULL, 60);
+	return 0;
+}
+
+static void
+moddeinit(void)
+{
+	rb_dlink_node *ptr, *next;
+
+	rb_event_delete(expire_event);
+	RB_DLINK_FOREACH_SAFE(ptr, next, shuns.head)
+	{
+		rb_dlinkDelete(ptr, &shuns);
+		shun_free(ptr->data);
+	}
+	RB_DLINK_FOREACH_SAFE(ptr, next, tempshuns.head)
+	{
+		rb_dlinkDelete(ptr, &tempshuns);
+		rb_free(ptr->data);
+	}
+}
