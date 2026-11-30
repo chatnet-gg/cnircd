@@ -20,6 +20,8 @@
  * to the running ircd.conf, and a server that links gets the list from its peer. Services can use the same
  * ENCAP commands, so a services command can sit on top of this.
  *
+ * Opers see "is shunned" in the WHOIS of a shunned user.
+ *
  * Nothing is flagged on the client: the shun is checked against the list at every command, so removing a
  * shun frees the user at once, and a user who is under another shun stays shunned, with no extra bookkeeping.
  */
@@ -79,6 +81,7 @@ static void shun_message_handler(void *);
 static void shun_unknown_command(void *);
 static void shun_client_exit(void *);
 static void shun_server_introduced(void *);
+static void shun_whois(void *);
 
 struct Message shun_msgtab = {
 	"SHUN", 0, 0, 0, 0,
@@ -95,6 +98,8 @@ mapi_clist_av1 cn_shun_clist[] = { &shun_msgtab, &tempshun_msgtab, NULL };
 mapi_hfn_list_av1 cn_shun_hfnlist[] = {
 	{ "message_handler", shun_message_handler },
 	{ "unknown_command", shun_unknown_command },
+	{ "doing_whois", shun_whois },
+	{ "doing_whois_global", shun_whois },
 	{ "client_exit", shun_client_exit },
 	{ "server_introduced", shun_server_introduced },
 	{ NULL, NULL }
@@ -698,6 +703,17 @@ shun_unknown_command(void *data_)
 
 	if (data->client != NULL && MyClient(data->client) && is_shunned(data->client))
 		*(int *) data->arg2 = 1;
+}
+
+/* opers see "is shunned" in WHOIS (UnrealIRCd shows it to opers too) */
+static void
+shun_whois(void *data_)
+{
+	hook_data_client *data = data_;
+
+	if (data->client != NULL && IsOper(data->client) && is_shunned(data->target))
+		sendto_one_numeric(data->client, RPL_WHOISSPECIAL, form_str(RPL_WHOISSPECIAL), data->target->name,
+				   "is shunned");
 }
 
 static void
