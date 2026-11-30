@@ -21,6 +21,8 @@ duration is 30m, 12h, 7d, 2w or a plain number of
 minutes; 0 means until removed. The default is 1 day,
 the maximum is one year.
 
+Opers see "is shunned" in the WHOIS of a shunned user.
+
 Opers, services and clients in an auth block with
 kline_exempt are never shunned.
 
