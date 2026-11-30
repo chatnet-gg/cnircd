@@ -64,6 +64,7 @@ extern int h_priv_change;
 extern int h_cap_change;
 extern int h_message_tag;
 extern int h_message_handler;
+extern int h_unknown_command;
 extern int h_parse_end;
 extern int h_user_welcome;
 

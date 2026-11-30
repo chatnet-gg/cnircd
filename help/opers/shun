@@ -1,0 +1,30 @@
+SHUN [+][%]<nick|user@host|host> [duration] [:reason]
+SHUN -<user@host|host>
+SHUN [LIST]
+
+Silences a user without disconnecting them. A shunned
+user stays connected and still sees the channels, but
+every command they send is silently ignored, with no
+reply of any kind. Only PING, PONG, ADMIN and QUIT
+still work.
+
+A nick is turned into *@<its real IP>. A mask matches
+the shown host, the real host and the real IP, and an
+IP can be a CIDR range (2001:db8:1:2::/64). The list
+is network-wide, is kept in shun.db next to ircd.conf
+and is passed on to servers that link later.
+
+A "%" in front of the mask makes it a soft shun: it
+only applies to users who are not logged in to services.
+
+duration is 30m, 12h, 7d, 2w or a plain number of
+minutes; 0 means until removed. The default is 1 day,
+the maximum is one year.
+
+Opers, services and clients in an auth block with
+kline_exempt are never shunned.
+
+SHUN -mask removes a shun at once. SHUN with no
+arguments, or SHUN LIST, shows the list.
+
+- Requires oper priv: oper:kline

@@ -217,8 +217,16 @@ parse(struct Client *client_p, char *pbuffer, char *bufend)
 	{
 		/* no command or its encap only, error */
 		if (IsPerson(from))
-			sendto_one(from, form_str(ERR_UNKNOWNCOMMAND),
-				   me.name, from->name, msgbuf.cmd);
+		{
+			/* a hook (cn_shun) can ask for silence, like it does for the commands it ignores */
+			int silent = 0;
+			hook_data hdata = { from, &msgbuf, &silent };
+
+			call_hook(h_unknown_command, &hdata);
+			if (!silent)
+				sendto_one(from, form_str(ERR_UNKNOWNCOMMAND),
+					   me.name, from->name, msgbuf.cmd);
+		}
 
 		ServerStats.is_unco++;
 	}

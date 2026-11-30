@@ -1,0 +1,9 @@
+TEMPSHUN [+|-]<nick> [:reason]
+
+Shuns this one connection (see SHUN): all its commands
+are silently ignored. The shun is not kept anywhere and
+ends when the user disconnects. TEMPSHUN -nick ends it
+earlier. Opers, services and clients in an auth block
+with kline_exempt cannot be shunned.
+
+- Requires oper priv: oper:kline
