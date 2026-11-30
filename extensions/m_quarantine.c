@@ -36,10 +36,10 @@
 
 #define IsOperQuarantine(x) (HasPrivilege((x), "oper:quarantine"))
 #define IsQuarantined(x) ((x)->umodes & user_modes['q'])
-#define DEFAULT_JOIN_REASON "Cannot join channel (usermode +q) - you need to be logged into your NickServ account"
-#define DEFAULT_MSG_REASON "Cannot send to nick/channel (usermode +q) - you need to be logged into your NickServ account"
+#define DEFAULT_JOIN_REASON "Cannot join channel (usermode +q) - you need to be logged into your DogTag account"
+#define DEFAULT_MSG_REASON "Cannot send to nick/channel (usermode +q) - you need to be logged into your DogTag account"
 #define DEFAULT_OTHER_MSG_REASON "Cannot send to user - they are quarantined and will be unable to respond to you"
-#define DEFAULT_APPLY_MSG "You have been quarantined and must log into your NickServ account before you can join channels. Please see /STATS p for assistance."
+#define DEFAULT_APPLY_MSG "You have been quarantined and must log into your DogTag account before you can join channels. Please see /STATS p for assistance."
 #define DEFAULT_REMOVE_MSG "You are no longer quarantined and can freely join channels."
 
 static const char quarantine_desc[] = "QUARANTINE system and umode +q to restrict unidentified connections.";
