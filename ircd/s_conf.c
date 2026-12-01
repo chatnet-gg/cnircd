@@ -360,9 +360,15 @@ verify_access(struct Client *client_p, const char *notildeusername)
 					me.name, client_p->name,
 					get_user_ban_reason(aconf));
 
-		sendto_realops_snomask(SNO_BANNED, L_NETWIDE,
-			"Rejecting K-Lined user %s [%s] (%s@%s)", get_client_name(client_p, HIDE_IP),
-			show_ip(NULL, client_p) ? client_p->sockhost : "255.255.255.255", aconf->user, aconf->host);
+		{
+			char setter[BUFSIZE];
+			const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+
+			sendto_realops_snomask(SNO_BANNED, L_NETWIDE,
+				"Rejecting K-Lined user %s [%s] (%s@%s)%s%s%s", get_client_name(client_p, HIDE_IP),
+				show_ip(NULL, client_p) ? client_p->sockhost : "255.255.255.255", aconf->user, aconf->host,
+				by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+		}
 		add_reject(client_p, aconf->user, aconf->host, aconf, NULL);
 		return (BANNED_CLIENT);
 	}
@@ -1346,6 +1352,27 @@ get_printable_conf(struct ConfItem *aconf, char **name, char **host,
 	*classname = EmptyString(aconf->className) ? zero : aconf->className;
 	*desc = CheckEmpty(aconf->desc);
 	*port = (int) aconf->port;
+}
+
+/* Who set a ban, for the server notices to opers. The oper-only part of the reason ("reason|who") when there is
+ * one: a services K-line carries the human oper there, as the setter the ircd sees is only the services nick.
+ * Otherwise the name of the oper that set it. Returns NULL when neither is known. */
+const char *
+get_ban_setter(struct ConfItem *aconf, char *buf, size_t len)
+{
+	const char *oper = aconf->info.oper;
+	const char *bang;
+
+	if(aconf->spasswd != NULL && *aconf->spasswd != '\0')
+	{
+		rb_strlcpy(buf, aconf->spasswd, len);
+		return buf;
+	}
+	if(oper == NULL || *oper == '\0')
+		return NULL;
+	bang = strchr(oper, '!');
+	rb_strlcpy(buf, oper, bang != NULL ? (size_t) (bang - oper) + 1 < len ? (size_t) (bang - oper) + 1 : len : len);
+	return buf;
 }
 
 char *
