@@ -188,6 +188,7 @@ struct config_file_entry
 	int ts_warn_delta;
 	int dline_with_reason;
 	int kline_with_reason;
+	int kline_reason_in_quit;
 	int hide_tkdline_duration;
 	int warn_no_nline;
 	int nick_delay;
@@ -387,6 +388,7 @@ extern char *show_iline_prefix(struct Client *, struct ConfItem *, char *);
 extern void get_printable_conf(struct ConfItem *,
 			       char **, char **, const char **, char **, int *, char **, char **);
 extern char *get_user_ban_reason(struct ConfItem *aconf);
+extern const char *get_ban_setter(struct ConfItem *aconf, char *buf, size_t len);
 extern void get_printable_kline(struct Client *, struct ConfItem *,
 				char **, char **, char **, char **);
 

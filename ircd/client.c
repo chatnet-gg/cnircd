@@ -516,6 +516,17 @@ notify_banned_client(struct Client *client_p, struct ConfItem *aconf, int ban)
 		sendto_one(client_p, form_str(ERR_YOUREBANNEDCREEP),
 			   me.name, client_p->name, reason);
 
+	/* kline_reason_in_quit: the QUIT message carries the reason too ("K-Lined: reason"), like a /KILL does */
+	if(ConfigFileEntry.kline_reason_in_quit && !EmptyString(ConfigFileEntry.kline_reason) &&
+	   !EmptyString(aconf->passwd))
+	{
+		char quit_reason[BUFSIZE];
+
+		snprintf(quit_reason, sizeof(quit_reason), "%s: %s", ConfigFileEntry.kline_reason, aconf->passwd);
+		exit_client(client_p, client_p, &me, quit_reason);
+		return;
+	}
+
 	exit_client(client_p, client_p, &me,
 			EmptyString(ConfigFileEntry.kline_reason) ? exit_reason :
 			 ConfigFileEntry.kline_reason);
@@ -568,9 +579,15 @@ check_klines(void)
 				continue;
 			}
 
-			sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
-					     "Disconnecting K-Lined user %s (%s@%s)",
-					     get_client_name(client_p, HIDE_IP), aconf->user, aconf->host);
+			{
+				char setter[BUFSIZE];
+				const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+
+				sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
+						     "Disconnecting K-Lined user %s (%s@%s)%s%s%s",
+						     get_client_name(client_p, HIDE_IP), aconf->user, aconf->host,
+						     by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+			}
 
 			notify_banned_client(client_p, aconf, K_LINED);
 			continue;
@@ -651,9 +668,15 @@ check_one_kline(struct ConfItem *kline)
 			continue;
 		}
 
-		sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
-					 "Disconnecting K-Lined user %s (%s@%s)",
-					 get_client_name(client_p, HIDE_IP), kline->user, kline->host);
+		{
+			char setter[BUFSIZE];
+			const char *by = get_ban_setter(kline, setter, sizeof(setter));
+
+			sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
+						 "Disconnecting K-Lined user %s (%s@%s)%s%s%s",
+						 get_client_name(client_p, HIDE_IP), kline->user, kline->host,
+						 by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+		}
 
 		notify_banned_client(client_p, kline, K_LINED);
 	}
