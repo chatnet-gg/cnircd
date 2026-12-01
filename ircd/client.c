@@ -580,13 +580,13 @@ check_klines(void)
 			}
 
 			{
-				char setter[BUFSIZE];
-				const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+				char detail[BUFSIZE];
+				const char *d = get_ban_detail(aconf, detail, sizeof(detail));
 
 				sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
 						     "Disconnecting K-Lined user %s (%s@%s)%s%s%s",
 						     get_client_name(client_p, HIDE_IP), aconf->user, aconf->host,
-						     by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+						     d != NULL ? " [" : "", d != NULL ? d : "", d != NULL ? "]" : "");
 			}
 
 			notify_banned_client(client_p, aconf, K_LINED);
@@ -669,13 +669,13 @@ check_one_kline(struct ConfItem *kline)
 		}
 
 		{
-			char setter[BUFSIZE];
-			const char *by = get_ban_setter(kline, setter, sizeof(setter));
+			char detail[BUFSIZE];
+			const char *d = get_ban_detail(kline, detail, sizeof(detail));
 
 			sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
 						 "Disconnecting K-Lined user %s (%s@%s)%s%s%s",
 						 get_client_name(client_p, HIDE_IP), kline->user, kline->host,
-						 by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+						 d != NULL ? " [" : "", d != NULL ? d : "", d != NULL ? "]" : "");
 		}
 
 		notify_banned_client(client_p, kline, K_LINED);

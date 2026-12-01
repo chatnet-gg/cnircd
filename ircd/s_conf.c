@@ -361,13 +361,13 @@ verify_access(struct Client *client_p, const char *notildeusername)
 					get_user_ban_reason(aconf));
 
 		{
-			char setter[BUFSIZE];
-			const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+			char detail[BUFSIZE];
+			const char *d = get_ban_detail(aconf, detail, sizeof(detail));
 
 			sendto_realops_snomask(SNO_BANNED, L_NETWIDE,
 				"Rejecting K-Lined user %s [%s] (%s@%s)%s%s%s", get_client_name(client_p, HIDE_IP),
 				show_ip(NULL, client_p) ? client_p->sockhost : "255.255.255.255", aconf->user, aconf->host,
-				by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+				d != NULL ? " [" : "", d != NULL ? d : "", d != NULL ? "]" : "");
 		}
 		add_reject(client_p, aconf->user, aconf->host, aconf, NULL);
 		return (BANNED_CLIENT);
@@ -1357,7 +1357,7 @@ get_printable_conf(struct ConfItem *aconf, char **name, char **host,
 /* Who set a ban, for the server notices to opers. The oper-only part of the reason ("reason|who") when there is
  * one: a services K-line carries the human oper there, as the setter the ircd sees is only the services nick.
  * Otherwise the name of the oper that set it. Returns NULL when neither is known. */
-const char *
+static const char *
 get_ban_setter(struct ConfItem *aconf, char *buf, size_t len)
 {
 	const char *oper = aconf->info.oper;
@@ -1372,6 +1372,22 @@ get_ban_setter(struct ConfItem *aconf, char *buf, size_t len)
 		return NULL;
 	bang = strchr(oper, '!');
 	rb_strlcpy(buf, oper, bang != NULL ? (size_t) (bang - oper) + 1 < len ? (size_t) (bang - oper) + 1 : len : len);
+	return buf;
+}
+
+/* What the server notices to opers add about a ban: "<reason> by <who>" (the public reason, then who set it).
+ * Returns NULL when there is neither. */
+const char *
+get_ban_detail(struct ConfItem *aconf, char *buf, size_t len)
+{
+	char setter[BUFSIZE];
+	const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+	const char *reason = EmptyString(aconf->passwd) ? NULL : aconf->passwd;
+
+	if(reason == NULL && by == NULL)
+		return NULL;
+	snprintf(buf, len, "%s%s%s%s", reason != NULL ? reason : "",
+		 reason != NULL && by != NULL ? " " : "", by != NULL ? "by " : "", by != NULL ? by : "");
 	return buf;
 }
 

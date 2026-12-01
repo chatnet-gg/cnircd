@@ -129,13 +129,13 @@ check_new_user(void *vdata)
 		}
 
 		{
-			char setter[BUFSIZE];
-			const char *by = get_ban_setter(aconf, setter, sizeof(setter));
+			char detail[BUFSIZE];
+			const char *d = get_ban_detail(aconf, detail, sizeof(detail));
 
 			sendto_realops_snomask(SNO_BANNED, L_NETWIDE,
 				"Rejecting K-Lined user %s [%s] (%s@%s)%s%s%s", get_client_name(source_p, HIDE_IP),
 				show_ip(NULL, source_p) ? source_p->sockhost : "255.255.255.255", aconf->user, aconf->host,
-				by != NULL ? " [by " : "", by != NULL ? by : "", by != NULL ? "]" : "");
+				d != NULL ? " [" : "", d != NULL ? d : "", d != NULL ? "]" : "");
 		}
 
 		notify_banned_client(source_p, aconf, K_LINED);

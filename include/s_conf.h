@@ -388,7 +388,7 @@ extern char *show_iline_prefix(struct Client *, struct ConfItem *, char *);
 extern void get_printable_conf(struct ConfItem *,
 			       char **, char **, const char **, char **, int *, char **, char **);
 extern char *get_user_ban_reason(struct ConfItem *aconf);
-extern const char *get_ban_setter(struct ConfItem *aconf, char *buf, size_t len);
+extern const char *get_ban_detail(struct ConfItem *aconf, char *buf, size_t len);
 extern void get_printable_kline(struct Client *, struct ConfItem *,
 				char **, char **, char **, char **);
 
