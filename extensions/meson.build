@@ -13,6 +13,7 @@ extension_modules = [
   'chm_sslonly',
   'cn_clone_except',
   'cn_chanrename',
+  'cn_saslop',
   'cn_shun',
   'cn_svsjoin',
   'cn_ip_cloak',
