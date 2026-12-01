@@ -22,6 +22,12 @@
  *
  * Opers see "is shunned" in the WHOIS of a shunned user.
  *
+ * general { shun_channel = "#STD"; };  (empty or unset = off) puts every shunned user of this server in that channel,
+ * silently: no notice, no word about who or why. Inside it they can do nothing (every command is ignored, PART
+ * included), the only way out is to disconnect. The channel is just the place where the shunned are gathered, so
+ * staff can see them all in one NAMES list. When the shun ends, expires or is removed, the user is taken out of the
+ * channel again; a user who was in that channel on their own before is left alone.
+ *
  * Nothing is flagged on the client: the shun is checked against the list at every command, so removing a
  * shun frees the user at once, and a user who is under another shun stays shunned, with no extra bookkeeping.
  */
@@ -29,6 +35,9 @@
 #include "stdinc.h"
 #include "modules.h"
 #include "hook.h"
+#include "channel.h"
+#include "ratelimit.h"
+#include "newconf.h"
 #include "client.h"
 #include "ircd.h"
 #include "send.h"
@@ -69,6 +78,18 @@ struct tempshun
 static rb_dlink_list shuns;
 static rb_dlink_list tempshuns;
 static struct ev_entry *expire_event;
+static struct ev_entry *jail_event;
+
+/* general::shun_channel -- where shunned users are gathered (empty = off) */
+static char *shun_channel = NULL;
+
+/* the users WE put in the channel, so that only those are taken out again */
+struct jailed
+{
+	struct Client *client;
+	rb_dlink_node node;
+};
+static rb_dlink_list jailed;
 
 static int modinit(void);
 static void moddeinit(void);
@@ -82,6 +103,9 @@ static void shun_unknown_command(void *);
 static void shun_client_exit(void *);
 static void shun_server_introduced(void *);
 static void shun_whois(void *);
+static void shun_conf_set_channel(void *);
+static void jail_sweep(void *);
+static void jail_forget(struct Client *);
 
 struct Message shun_msgtab = {
 	"SHUN", 0, 0, 0, 0,
@@ -187,6 +211,152 @@ is_shunned(struct Client *c)
 			return true;
 	}
 	return false;
+}
+
+/* ---- the channel where the shunned are gathered ---- */
+
+static struct jailed *
+jailed_find(struct Client *c)
+{
+	rb_dlink_node *ptr;
+
+	RB_DLINK_FOREACH(ptr, jailed.head)
+	{
+		if (((struct jailed *) ptr->data)->client == c)
+			return ptr->data;
+	}
+	return NULL;
+}
+
+static void
+shun_conf_set_channel(void *data)
+{
+	rb_free(shun_channel);
+	shun_channel = EmptyString((const char *) data) ? NULL : rb_strdup(data);
+}
+
+/* put a shunned local user in the channel: no notice, no snomask, no chanop, and the usual checks (ban, +i, +k,
+ * +l) do not apply, the same way SVSJOIN skips them */
+static void
+jail_join(struct Client *c)
+{
+	struct Channel *chptr;
+	struct jailed *j;
+	bool isnew = false;
+
+	if (shun_channel == NULL || c == NULL || !MyClient(c) || !IsPerson(c) || jailed_find(c) != NULL)
+		return;
+	if (*shun_channel != '#' || !check_channel_name(shun_channel) || strlen(shun_channel) > CHANNELLEN)
+		return;
+
+	if ((chptr = find_channel(shun_channel)) != NULL && find_channel_membership(chptr, c) != NULL)
+		return;	/* already in it on their own: not ours to take out later */
+
+	if (chptr == NULL)
+	{
+		if ((chptr = get_or_create_channel(c, shun_channel, &isnew)) == NULL)
+			return;
+	}
+
+	add_user_to_channel(chptr, c, 0);
+	credit_client_join(c);
+	send_channel_join(chptr, c);
+
+	if (isnew)
+	{
+		const char *modes;
+
+		chptr->channelts = rb_current_time();
+		chptr->mode.mode |= ConfigChannel.autochanmodes;
+		modes = channel_modes(chptr, &me);
+		sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s SJOIN %ld %s %s :%s",
+			      me.id, (long) chptr->channelts, chptr->chname, modes, c->id);
+	}
+	else
+	{
+		sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s JOIN %ld %s +",
+			      use_id(c), (long) chptr->channelts, chptr->chname);
+	}
+
+	del_invite(chptr, c);
+	if (chptr->topic != NULL)
+	{
+		sendto_one(c, form_str(RPL_TOPIC), me.name, c->name, chptr->chname, chptr->topic);
+		sendto_one(c, form_str(RPL_TOPICWHOTIME), me.name, c->name, chptr->chname,
+			   chptr->topic_info, (long long) chptr->topic_time);
+	}
+	if (NotClientCapable(c, CLICAP_NO_IMPLICIT_NAMES))
+		channel_member_names(chptr, c, 1);
+
+	j = rb_malloc(sizeof(*j));
+	j->client = c;
+	rb_dlinkAdd(j, &j->node, &jailed);
+}
+
+/* the shun is over: take the user out of the channel again (only if we put them there) */
+static void
+jail_release(struct jailed *j)
+{
+	struct Client *c = j->client;
+	struct Channel *chptr;
+	struct membership *msptr;
+
+	rb_dlinkDelete(&j->node, &jailed);
+	rb_free(j);
+
+	if (shun_channel == NULL || (chptr = find_channel(shun_channel)) == NULL)
+		return;
+	if ((msptr = find_channel_membership(chptr, c)) == NULL)
+		return;
+
+	sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s PART %s", use_id(c), chptr->chname);
+	sendto_channel_local(c, ALL_MEMBERS, chptr, ":%s!%s@%s PART %s",
+			     c->name, c->username, c->host, chptr->chname);
+	remove_user_from_channel(msptr);
+}
+
+/* a client that is going away: forget it, without sending anything */
+static void
+jail_forget(struct Client *c)
+{
+	struct jailed *j = jailed_find(c);
+
+	if (j == NULL)
+		return;
+	rb_dlinkDelete(&j->node, &jailed);
+	rb_free(j);
+}
+
+/* every few seconds: shunned users that are not in the channel yet go in, those whose shun has ended come out.
+ * (A user is also put in at their first command, below, so a new connection does not wait for this.) */
+static void
+jail_sweep(void *unused)
+{
+	rb_dlink_node *ptr, *next;
+
+	if (shun_channel == NULL)
+	{
+		/* switched off with users still in: let them go */
+		RB_DLINK_FOREACH_SAFE(ptr, next, jailed.head)
+			jail_release(ptr->data);
+		return;
+	}
+
+	RB_DLINK_FOREACH_SAFE(ptr, next, jailed.head)
+	{
+		struct jailed *j = ptr->data;
+
+		if (!is_shunned(j->client))
+			jail_release(j);
+	}
+
+	RB_DLINK_FOREACH_SAFE(ptr, next, lclient_list.head)
+	{
+		struct Client *c = ptr->data;
+
+		if (IsPerson(c) && is_shunned(c))
+			jail_join(c);
+	}
 }
 
 /* ---- the file ---- */
@@ -686,9 +856,12 @@ shun_message_handler(void *data_)
 
 	if (c == NULL || !MyClient(c) || !IsPerson(c) || EmptyString(cmd))
 		return;
-	if (!irccmp(cmd, "PING") || !irccmp(cmd, "PONG") || !irccmp(cmd, "ADMIN") || !irccmp(cmd, "QUIT"))
+	if (!irccmp(cmd, "QUIT"))
 		return;
 	if (!is_shunned(c))
+		return;
+	jail_join(c);	/* no-op unless general::shun_channel is set and they are not in it yet */
+	if (!irccmp(cmd, "PING") || !irccmp(cmd, "PONG") || !irccmp(cmd, "ADMIN"))
 		return;
 
 	entry->handler = shun_ignore;
@@ -722,7 +895,10 @@ shun_client_exit(void *data_)
 	hook_data_client_exit *data = data_;
 
 	if (data->target != NULL && MyClient(data->target))
+	{
+		jail_forget(data->target);
 		tempshun_set(data->target, false);
+	}
 }
 
 /* a server that links gets the list from us */
@@ -753,6 +929,8 @@ modinit(void)
 {
 	shun_load();
 	expire_event = rb_event_add("cn_shun_expire", shun_expire, NULL, 60);
+	jail_event = rb_event_add("cn_shun_jail", jail_sweep, NULL, 5);
+	add_conf_item("general", "shun_channel", CF_QSTRING, shun_conf_set_channel);
 	return 0;
 }
 
@@ -762,6 +940,12 @@ moddeinit(void)
 	rb_dlink_node *ptr, *next;
 
 	rb_event_delete(expire_event);
+	rb_event_delete(jail_event);
+	remove_conf_item("general", "shun_channel");
+	RB_DLINK_FOREACH_SAFE(ptr, next, jailed.head)
+		jail_release(ptr->data);
+	rb_free(shun_channel);
+	shun_channel = NULL;
 	RB_DLINK_FOREACH_SAFE(ptr, next, shuns.head)
 	{
 		rb_dlinkDelete(ptr, &shuns);
