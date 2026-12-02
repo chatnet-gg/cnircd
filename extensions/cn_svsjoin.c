@@ -113,12 +113,12 @@ me_svsjoin(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sour
 
 		sendto_channel_local(&me, ONLY_CHANOPS, chptr, ":%s MODE %s %s",
 				     me.name, chptr->chname, modes);
-		sendto_server(client_p, chptr, CAP_TS6, NOCAPS, ":%s SJOIN %ld %s %s :@%s",
+		sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s SJOIN %ld %s %s :@%s",
 			      me.id, (long) chptr->channelts, chptr->chname, modes, target_p->id);
 	}
 	else
 	{
-		sendto_server(client_p, chptr, CAP_TS6, NOCAPS, ":%s JOIN %ld %s +",
+		sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s JOIN %ld %s +",
 			      use_id(target_p), (long) chptr->channelts, chptr->chname);
 	}
 
@@ -168,7 +168,7 @@ me_svspart(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sour
 	if (parc > 3 && !EmptyString(parv[3]))
 		reason = parv[3];
 
-	sendto_server(client_p, chptr, CAP_TS6, NOCAPS, ":%s PART %s :%s",
+	sendto_server(NULL, chptr, CAP_TS6, NOCAPS, ":%s PART %s :%s",
 		      use_id(target_p), chptr->chname, reason);
 	sendto_channel_local(target_p, ALL_MEMBERS, chptr, ":%s!%s@%s PART %s :%s",
 			     target_p->name, target_p->username, target_p->host, chptr->chname, reason);
