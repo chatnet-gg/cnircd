@@ -1,0 +1,23 @@
+JAIL [%]<nick|user@host|host> [duration] [:reason]
+JAIL -<user@host|host>
+JAIL [LIST]
+
+Takes a user out of every channel and keeps them in the
+jail channel (general::jail_channel, default #STD). A
+jailed user can talk there and nowhere else: no private
+messages, not even to operators, no JOIN, PART or NICK.
+Only PING, PONG, ADMIN and QUIT also work. When the jail
+ends they leave the jail channel and rejoin by hand.
+
+A nick is turned into *@<its real IP>. The list is
+network-wide and is kept in jail.db next to ircd.conf.
+A "%" in front of the mask only jails users who are not
+logged in to services.
+
+duration is 30m, 12h, 7d, 2w or a plain number of
+minutes; 0 means until removed. The default is 1 day.
+
+Opers, services and clients in an auth block with
+kline_exempt are never jailed.
+
+- Requires oper priv: oper:kline
