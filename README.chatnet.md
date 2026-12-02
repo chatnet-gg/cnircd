@@ -96,8 +96,11 @@ Not part of upstream, loaded by the bundled config:
 - `cn_clone_except.c` -- per-host connection limit exceptions from services.
 - `cn_chanrename.c` -- RENAME: change the capitalisation of a channel name.
 
-`extb_account`, `sno_globaloper`, `invite_notify` and `chm_operonly`
-are stock Solanum extensions that every ChatNet server loads.
+`extb_account`, `sno_globaloper`, `sno_farconnect`, `invite_notify` and `chm_operonly`
+are stock Solanum extensions that every ChatNet server loads. `sno_farconnect` adds the
+snomask `+F` (`/MODE <nick> +s +F`): an oper sees the clients that connect to and exit from
+the other servers, not only their own (connects that are part of a netjoin/netsplit are
+not shown, to avoid a flood).
 
 Each patch is its own commit with a full explanation in the commit
 message -- `git log` for the details, this file is just the index.
