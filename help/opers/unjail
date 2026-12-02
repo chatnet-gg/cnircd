@@ -1,0 +1,5 @@
+UNJAIL <nick|user@host|host>
+
+Releases a jail at once (same as JAIL -mask).
+
+- Requires oper priv: oper:kline
