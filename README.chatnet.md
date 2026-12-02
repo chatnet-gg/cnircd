@@ -137,7 +137,7 @@ leaves before they landed here:
 - **w0od** (w0od@chatnet.gg)
 - **TGS** (tgs@chatnet.gg)
 - **Astro** (astro@chatnet.gg)
-- **Slogan** (slogan@chatnet.gg)
+- **bitmaster** (bitmaster@chatnet.gg)
 
 ## One configuration standard for every server
 
