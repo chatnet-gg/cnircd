@@ -37,7 +37,7 @@
 #define CNS_DEFAULT_MINUTES (24 * 60)
 #define CNS_MAX_MINUTES (365 * 24 * 60)
 
-static const char cn_jail_desc[] = "JAIL/TEMPJAIL: silence a user (all commands ignored) by mask, network-wide.";
+static const char cn_jail_desc[] = "JAIL/UNJAIL: keep a user in one channel, where they can still talk, network-wide.";
 
 struct jail
 {
@@ -534,7 +534,7 @@ mask_too_broad(const char *mask)
 	const char *at = strchr(mask, '@');
 	const char *p;
 
-	/* the host part has to hold something real, so *@* or *@*.* cannot silence the whole network */
+	/* the host part has to hold something real, so *@* or *@*.* cannot jail the whole network */
 	for (p = at != NULL ? at + 1 : mask; *p != '\0'; p++)
 		if (*p != '*' && *p != '?' && *p != '.')
 			return false;
@@ -797,7 +797,7 @@ jail_unknown_command(void *data_)
 		*(int *) data->arg2 = 1;
 }
 
-/* opers see "is jailed" in WHOIS (UnrealIRCd shows it to opers too) */
+/* opers see "is jailed" in WHOIS */
 static void
 jail_whois(void *data_)
 {
