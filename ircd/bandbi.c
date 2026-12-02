@@ -78,7 +78,7 @@ start_bandb(void)
 {
 	char fullpath[PATH_MAX + 1];
 
-	rb_setenv("BANDB_DBPATH", ircd_paths[IRCD_PATH_BANDB], 1);
+	rb_setenv("BANDB_DBPATH", banFileName != NULL ? banFileName : ircd_paths[IRCD_PATH_BANDB], 1);
 	if(bandb_path == NULL)
 	{
 		snprintf(fullpath, sizeof(fullpath), "%s/bandb", ircd_paths[IRCD_PATH_LIBEXEC]);

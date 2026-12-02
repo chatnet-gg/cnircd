@@ -65,6 +65,7 @@ extern const unsigned long int datecode;
 extern const char *ircd_version;
 extern const char *logFileName;
 extern const char *pidFileName;
+extern const char *banFileName;
 extern volatile sig_atomic_t dorehash;
 extern volatile sig_atomic_t dorehashbans;
 extern volatile sig_atomic_t doremotd;
