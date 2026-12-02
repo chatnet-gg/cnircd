@@ -14,6 +14,10 @@
  *     unstable_window 1800
  *     unstable_hold 600  clean seconds required before moving back to an unstable uplink
  *     accept_push no     yes = ChatWorld may set the uplink lines (ENCAP UPLINKPLAN), see below
+ *     remote_from <mask> opers of the servers matching <mask> may run UPLINK on THIS server by ENCAP, like a remote
+ *                        REHASH. A mask may have wildcards: `remote_from *` lets an oper on any hub or leaf do it.
+ *                        Repeat the line for more masks. Default: none (no remote control). The oper must have
+ *                        oper:routing (STATUS needs only an oper); this server checks it too, not only the origin.
  *     uplink hub.example.net      first = preferred
  *     uplink backup.example.net   then the fallbacks, in order
  *
@@ -89,7 +93,7 @@ static char cwu_last_event[160];
 static time_t cwu_last_event_t;
 static bool cfg_accept_push;
 #define CWU_REMOTE 8
-static char cwu_remote_from[CWU_REMOTE][64];   /* servers whose opers may run UPLINK RELOAD/STATUS here by ENCAP */
+static char cwu_remote_from[CWU_REMOTE][64];   /* masks of the servers whose opers may run UPLINK here by ENCAP (wildcards ok) */
 static int cwu_nremote;
 static char cwu_last_push[160];      /* who/what/when of the last accepted push, for UPLINK STATUS */
 static time_t cwu_connecting_until, cwu_cooldown_until, cwu_fb_deadline, cwu_ready_since, cwu_att_deadline;
@@ -1108,8 +1112,10 @@ cwu_relay(struct Client *source_p, const struct cwu_cmd *c)
 	sendto_match_servs(source_p, c->mask, CAP_ENCAP, NOCAPS, "ENCAP %s UPLINK %s", c->mask, args);
 }
 
-/* From a remote oper by ENCAP: the origin server checked oper:routing; here we trust only the servers the local plan
- * lists in remote_from (default: none). Always announced to every oper, with who and from where. */
+/* From a remote oper by ENCAP. The origin server checked oper:routing, and so do we (the privilege set of a remote
+ * oper reaches every server with its OPER), so a server that forges the command still needs a real oper behind it.
+ * Only the servers matching a remote_from mask of the local plan (wildcards allowed, default: none) are heard.
+ * Always announced to every oper, with who and from where. */
 static void
 me_uplink(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
 {
@@ -1120,7 +1126,7 @@ me_uplink(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 	if (!IsPerson(source_p) || !IsOper(source_p) || source_p->servptr == NULL)
 		return;
 	for (i = 0; i < cwu_nremote; i++)
-		if (!irccmp(cwu_remote_from[i], source_p->servptr->name))
+		if (match(cwu_remote_from[i], source_p->servptr->name))
 			ok = true;
 	if (!ok)
 	{
@@ -1131,6 +1137,12 @@ me_uplink(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 	if (!cwu_parse(parc, parv, &c))
 	{
 		sendto_one_notice(source_p, ":UPLINK: %s could not read the command", me.name);
+		return;
+	}
+	if (irccmp(c.sub, "STATUS") && !HasPrivilege(source_p, "oper:routing"))
+	{
+		cwu_note("remote UPLINK %s by %s (from %s) refused: no oper:routing", c.sub, source_p->name, source_p->servptr->name);
+		sendto_one_notice(source_p, ":UPLINK: %s refuses %s: you need the oper:routing privilege", me.name, c.sub);
 		return;
 	}
 	cwu_exec(source_p, &c, true);
