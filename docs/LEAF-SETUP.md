@@ -4,11 +4,11 @@ The goal: what you install is identical to what the ChatNet servers run. You add
 
 ## 1. Build
 
-Needs gcc, meson, ninja, pkg-config, flex, bison, and the development packages for openssl, sqlite3 and libltdl.
+Needs gcc, meson, ninja, pkg-config, flex, bison, and the development packages for openssl, sqlite3, libltdl and Hyperscan (`libhyperscan-dev`; servers that only run the binary need `libhyperscan5`).
 
     git clone https://github.com/chatnet-gg/cnircd && cd cnircd
     git checkout v1.3.0                      # or the release the admin tells you
-    meson setup build --prefix=$HOME/ircd --optimization 2 -Dopenssl=enabled
+    meson setup build --prefix=$HOME/ircd --optimization 2 -Dopenssl=enabled -Dhyperscan=enabled
     ninja -C build && meson install -C build
 
 The binary is `bin/solanum`. Use the default build options (nick and topic length are part of the network standard).
