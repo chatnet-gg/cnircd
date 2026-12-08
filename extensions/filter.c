@@ -129,6 +129,14 @@ DECLARE_MODULE_AV2(filter, modinit, moddeinit, filter_clist, NULL, filter_hfnlis
 static int
 modinit(void)
 {
+	/* Hyperscan needs a CPU with SSSE3. On anything older, calling into it can die with an illegal
+	 * instruction; refuse to load instead, so the same configuration can be shared by every server. */
+	if (hs_valid_platform() != HS_SUCCESS)
+	{
+		ierror("filter: this CPU is not supported by Hyperscan, module not loaded");
+		return -1;
+	}
+
 	filter_umode = find_umode_slot();
 	if (!filter_umode)
 	{
