@@ -20,6 +20,10 @@
  *     skip <server>          never touched (services servers are always skipped)
  *     prepare_timeout 3600
  *     node_timeout 900
+ *     final_delay 60         seconds the whole network must be back before users get the "completed" notice
+ *
+ * Users get a network-wide notice before the first restart and another at the end (or if the run stops after a
+ * restart). A run that fails while preparing is not announced to them: nothing happened.
  *
  * Order: `first`, then the servers farthest from the coordinator (leaves before hubs), among equals the one with the
  * fewest users, and the coordinator last. One server at a time, and the next one only when the whole list is linked
@@ -71,14 +75,15 @@ struct cnu_node
 static char cfg_spool[PATH_MAX - 64], cfg_coord[HOSTLEN + 1], cfg_first[HOSTLEN + 1];
 static char cfg_expect[CNU_LIST][HOSTLEN + 1], cfg_skip[CNU_LIST][HOSTLEN + 1];
 static int cfg_nexpect, cfg_nskip;
-static int cfg_interval = 2, cfg_prepare_timeout = 3600, cfg_node_timeout = 900;
+static int cfg_interval = 2, cfg_prepare_timeout = 3600, cfg_node_timeout = 900, cfg_final_delay = 60;
 static bool cfg_remote_on, cfg_always_on;
 
 static struct cnu_node nodes[CNU_NODES];
 static int nnodes;
 static int phase = PH_IDLE;
 static char run_version[16], run_id[16], run_reason[256];
-static time_t deadline;
+static time_t deadline, whole_since;
+static bool announced;           /* users have been told that restarts are happening */
 static struct ev_entry *cnu_ev;
 
 static void mo_update(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
@@ -285,6 +290,7 @@ load_conf(void)
 	cfg_interval = 2;
 	cfg_prepare_timeout = 3600;
 	cfg_node_timeout = 900;
+	cfg_final_delay = 60;
 	cfg_remote_on = true;
 	cfg_always_on = false;
 
@@ -318,6 +324,8 @@ load_conf(void)
 			cfg_prepare_timeout = atoi(value);
 		else if (!strcmp(key, "node_timeout") && atoi(value) > 0)
 			cfg_node_timeout = atoi(value);
+		else if (!strcmp(key, "final_delay") && atoi(value) >= 0)
+			cfg_final_delay = atoi(value);
 		else
 			ilog(L_MAIN, "cn_update: unknown line in %s: %s", CNU_CONF, key);
 	}
@@ -333,6 +341,8 @@ save_state(void)
 	int i;
 
 	used = snprintf(buf, sizeof buf, "%d %s %s %ld\n", phase, run_version, run_id, (long)deadline);
+	if (announced)
+		used += snprintf(buf + used, sizeof buf - used, "+ announced\n");
 	if (run_reason[0] != '\0')
 		used += snprintf(buf + used, sizeof buf - used, "! %s\n", run_reason);
 	for (i = 0; i < nnodes && used < sizeof buf; i++)
@@ -352,6 +362,7 @@ load_state(void)
 	phase = PH_IDLE;
 	nnodes = 0;
 	run_reason[0] = '\0';
+	announced = false;
 	if (cfg_spool[0] == '\0')
 		return;
 	confpath(cfg_spool, CNU_STATE, path, sizeof path);
@@ -364,7 +375,9 @@ load_state(void)
 		phase = p;
 		deadline = when;
 		while (nnodes < CNU_NODES && fgets(line, sizeof line, f) != NULL)
-			if (!strncmp(line, "! ", 2))
+			if (!strncmp(line, "+ ", 2))
+				announced = true;
+			else if (!strncmp(line, "! ", 2))
 			{
 				line[strcspn(line, "\r\n")] = '\0';
 				rb_strlcpy(run_reason, line + 2, sizeof run_reason);
@@ -380,9 +393,29 @@ load_state(void)
 
 /* ---- coordinator -------------------------------------------------------------------------------------------- */
 
+/* to every user of the network, like NOTICE $$* */
+static void
+tell_users(const char *fmt, ...)
+{
+	char text[300];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof text, fmt, ap);
+	va_end(ap);
+	sendto_match_butone(NULL, &me, "*", MATCH_SERVER, "NOTICE $$* :%s", text);
+}
+
 static void
 finish(int result, const char *why)
 {
+	if (announced)
+	{
+		if (result == PH_DONE)
+			tell_users("*** Network upgrade to %s completed. Thanks for your patience!", run_version);
+		else
+			tell_users("*** Network upgrade stopped, no more server restarts for now.");
+	}
 	phase = result;
 	rb_strlcpy(run_reason, why != NULL ? why : "", sizeof run_reason);
 	save_state();
@@ -504,6 +537,16 @@ coordinator_tick(void)
 		;
 	if (i == nnodes)
 	{
+		/* let the servers relink and the people reconnect, or nobody sees the last notice */
+		if (announced && rb_current_time() <= deadline)
+		{
+			if (missing_servers() != NULL)
+				whole_since = 0;
+			else if (whole_since == 0)
+				whole_since = rb_current_time();
+			if (whole_since == 0 || rb_current_time() - whole_since < cfg_final_delay)
+				return;
+		}
 		finish(PH_DONE, NULL);
 		return;
 	}
@@ -531,6 +574,12 @@ coordinator_tick(void)
 			finish(PH_FAILED, why);
 		}
 		return;
+	}
+	if (!announced)
+	{
+		announced = true;
+		tell_users("*** Network upgrade to %s is starting: servers restart one at a time. If you get disconnected, just reconnect in a moment.",
+			   run_version);
 	}
 	nodes[i].state = ND_GOING;
 	deadline = rb_current_time() + cfg_node_timeout;
@@ -659,6 +708,8 @@ start_run(struct Client *source_p, const char *version)
 	nnodes = n;
 	phase = PH_PREPARE;
 	run_reason[0] = '\0';
+	announced = false;
+	whole_since = 0;
 	deadline = rb_current_time() + cfg_prepare_timeout;
 	save_state();
 	cnu_note("%s started an upgrade to %s on %d servers: preparing, nothing restarts yet",

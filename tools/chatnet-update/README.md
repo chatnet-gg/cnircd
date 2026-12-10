@@ -29,7 +29,7 @@ Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools.
     /UPDATE OFF *
 
 Nothing restarts until every server has built the release. Then one server at a time: farthest first, coordinator
-last. Any failure stops the run.
+last. Any failure stops the run. Users get a network-wide notice before the first restart and at the end.
 
 ## Making a release (release manager)
 
