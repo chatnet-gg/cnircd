@@ -20,6 +20,7 @@ extension_modules = [
   'cn_history',
   'cn_swhois',
   'cn_jail',
+  'cn_update',
   'cn_uplink',
   'cn_whois_notify',
   'createauthonly',
