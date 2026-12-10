@@ -30,7 +30,9 @@ FIELDS = {
 CONF_KEYS = {"base_url", "ircd_dir", "state_dir", "allowed_signers", "scripts_dir", "heartbeat",
              "heartbeat_timeout", "jobs", "allow_file_url", "enabled"}
 NODE_ENV = ("CONF", "MODE", "UNIT", "USER_UNIT", "NO_STD", "RESTART_CMD", "PID_CMD", "XDG_RUNTIME_DIR")
-REQUEST_MAX_AGE = 60  # seconds: a "go" that nobody picked up in time must never run later
+# seconds a request may wait before it is dropped. A "go" nobody picked up in time must never restart anything later;
+# a "prepare" restarts nothing and may have to queue behind the build of an earlier run.
+MAX_AGE = {"apply": 60, "prepare": 3600}
 SIGNER = "release@chatnet.gg"
 NAMESPACE = "cnircd-release"
 MAX_MANIFEST = 4096
@@ -255,15 +257,15 @@ def serve(conf):
                 age = time.time() - os.fstat(f.fileno()).st_mtime
                 words = f.read(100).decode("ascii", "replace").split()
             os.remove(path)
-            if age > REQUEST_MAX_AGE:
-                print(f"ignored a request {age:.0f} s old", flush=True)
-                continue
         except FileNotFoundError:
             time.sleep(1)
             continue
         if (len(words) == 3 and words[0] in ("prepare", "apply") and VERSION_RE.fullmatch(words[1])
                 and re.fullmatch(r"[0-9]{1,15}", words[2])):
-            run_action(conf, *words)
+            if age > MAX_AGE[words[0]]:
+                print(f"ignored a {words[0]} request {age:.0f} s old", flush=True)
+            else:
+                run_action(conf, *words)
         else:
             print("ignored a malformed request", flush=True)
         sys.stdout.flush()
