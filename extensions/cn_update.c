@@ -77,7 +77,7 @@ static bool cfg_remote_on, cfg_always_on;
 static struct cnu_node nodes[CNU_NODES];
 static int nnodes;
 static int phase = PH_IDLE;
-static char run_version[16], run_id[16];
+static char run_version[16], run_id[16], run_reason[256];
 static time_t deadline;
 static struct ev_entry *cnu_ev;
 
@@ -328,11 +328,13 @@ load_conf(void)
 static void
 save_state(void)
 {
-	char buf[CNU_NODES * (HOSTLEN + 16) + 128];
+	char buf[CNU_NODES * (HOSTLEN + 16) + sizeof run_reason + 128];
 	size_t used;
 	int i;
 
 	used = snprintf(buf, sizeof buf, "%d %s %s %ld\n", phase, run_version, run_id, (long)deadline);
+	if (run_reason[0] != '\0')
+		used += snprintf(buf + used, sizeof buf - used, "! %s\n", run_reason);
 	for (i = 0; i < nnodes && used < sizeof buf; i++)
 		used += snprintf(buf + used, sizeof buf - used, "%s %d\n", nodes[i].name, nodes[i].state);
 	if (!spool_write(CNU_STATE, buf))
@@ -342,13 +344,14 @@ save_state(void)
 static void
 load_state(void)
 {
-	char path[PATH_MAX], line[HOSTLEN + 64], name[HOSTLEN + 1];
+	char path[PATH_MAX], line[sizeof run_reason + 8], name[HOSTLEN + 1];
 	long when;
 	int p, s;
 	FILE *f;
 
 	phase = PH_IDLE;
 	nnodes = 0;
+	run_reason[0] = '\0';
 	if (cfg_spool[0] == '\0')
 		return;
 	confpath(cfg_spool, CNU_STATE, path, sizeof path);
@@ -361,7 +364,12 @@ load_state(void)
 		phase = p;
 		deadline = when;
 		while (nnodes < CNU_NODES && fgets(line, sizeof line, f) != NULL)
-			if (sscanf(line, "%63s %d", name, &s) == 2 && s >= ND_WAIT && s <= ND_FAILED)
+			if (!strncmp(line, "! ", 2))
+			{
+				line[strcspn(line, "\r\n")] = '\0';
+				rb_strlcpy(run_reason, line + 2, sizeof run_reason);
+			}
+			else if (sscanf(line, "%63s %d", name, &s) == 2 && s >= ND_WAIT && s <= ND_FAILED)
 			{
 				rb_strlcpy(nodes[nnodes].name, name, sizeof nodes[0].name);
 				nodes[nnodes++].state = s;
@@ -376,6 +384,7 @@ static void
 finish(int result, const char *why)
 {
 	phase = result;
+	rb_strlcpy(run_reason, why != NULL ? why : "", sizeof run_reason);
 	save_state();
 	cnu_note("upgrade to %s %s%s%s", run_version, phase_name[result], why != NULL ? ": " : "",
 		 why != NULL ? why : "");
@@ -649,6 +658,7 @@ start_run(struct Client *source_p, const char *version)
 	}
 	nnodes = n;
 	phase = PH_PREPARE;
+	run_reason[0] = '\0';
 	deadline = rb_current_time() + cfg_prepare_timeout;
 	save_state();
 	cnu_note("%s started an upgrade to %s on %d servers: preparing, nothing restarts yet",
@@ -713,7 +723,8 @@ mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is off", my_build());
 		if (am_coordinator() && phase != PH_IDLE)
 		{
-			sendto_one_notice(source_p, ":UPDATE: %s, %s", run_version, phase_name[phase]);
+			sendto_one_notice(source_p, ":UPDATE: %s, %s%s%s", run_version, phase_name[phase],
+					  run_reason[0] != '\0' ? ": " : "", run_reason);
 			for (i = 0; i < nnodes; i++)
 				sendto_one_notice(source_p, ":UPDATE:  %2d. %s: %s", i + 1, nodes[i].name,
 						  node_name[nodes[i].state]);

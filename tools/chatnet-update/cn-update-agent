@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""cn-update-agent: the only thing on a node that acts on an update request.
+
+  cn-update-agent <conffile> prepare <version>   download, verify, build, dry run (no restart)
+  cn-update-agent <conffile> apply <version>     switch to the prepared build, wait for the heartbeat, else go back
+  cn-update-agent <conffile> status
+  cn-update-agent <conffile> serve               wait for the request file written by the ircd module cn_update
+
+The only input that may come from outside is <version> (and a run number used to label the answer). Every path, URL, key and command is in the local conf.
+Exit code 0 = done, 1 = refused or failed (reason in the status file and on stdout).
+"""
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+VERSION_RE = re.compile(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}")
+FIELDS = {
+    "format": re.compile(r"1"),
+    "seq": re.compile(r"[1-9][0-9]{0,8}"),
+    "version": VERSION_RE,
+    "commit": re.compile(r"[0-9a-f]{8}"),
+    "sha256": re.compile(r"[0-9a-f]{64}"),
+}
+CONF_KEYS = {"base_url", "ircd_dir", "state_dir", "allowed_signers", "scripts_dir", "heartbeat",
+             "heartbeat_timeout", "jobs", "allow_file_url", "enabled"}
+NODE_ENV = ("CONF", "MODE", "UNIT", "USER_UNIT", "NO_STD", "RESTART_CMD", "PID_CMD", "XDG_RUNTIME_DIR")
+REQUEST_MAX_AGE = 60  # seconds: a "go" that nobody picked up in time must never run later
+SIGNER = "release@chatnet.gg"
+NAMESPACE = "cnircd-release"
+MAX_MANIFEST = 4096
+MAX_TARBALL = 100 * 1024 * 1024
+
+
+class Refused(Exception):
+    pass
+
+
+def load_conf(path):
+    conf = {"heartbeat_timeout": "180", "jobs": "1", "allow_file_url": "0", "enabled": "1"}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, sep, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if not sep or (key not in CONF_KEYS and key not in NODE_ENV):
+                raise Refused(f"unknown line in {path}: {line}")
+            conf[key] = value
+    for key in ("base_url", "ircd_dir", "state_dir", "allowed_signers", "scripts_dir", "heartbeat"):
+        if key not in conf:
+            raise Refused(f"{key} missing in {path}")
+    return conf
+
+
+def fetch(conf, url, limit, dest):
+    ok = url.startswith("https://") or (conf["allow_file_url"] == "1" and url.startswith("file://"))
+    if not ok:
+        raise Refused("base_url must be https://")
+    size = 0
+    with urllib.request.urlopen(url, timeout=60) as src, open(dest, "wb") as out:
+        if url.startswith("https://") and not src.geturl().startswith("https://"):
+            raise Refused("redirected away from https")
+        while chunk := src.read(65536):
+            size += len(chunk)
+            if size > limit:
+                raise Refused(f"{url}: larger than {limit} bytes")
+            out.write(chunk)
+
+
+def installed_seq(conf):
+    try:
+        with open(os.path.join(conf["state_dir"], "installed_seq")) as f:
+            return int(f.read().strip())
+    except FileNotFoundError:
+        return 0
+
+
+def read_manifest(conf, directory, version):
+    """Signature first, parsing second: nothing unsigned is ever interpreted."""
+    manifest = os.path.join(directory, "manifest")
+    with open(manifest, "rb") as f:
+        data = f.read()
+    check = subprocess.run(
+        ["ssh-keygen", "-Y", "verify", "-f", conf["allowed_signers"], "-I", SIGNER, "-n", NAMESPACE,
+         "-s", manifest + ".sig"], input=data, capture_output=True)
+    if check.returncode != 0:
+        raise Refused("bad signature")
+    fields = {}
+    for line in data.decode("ascii").splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key not in FIELDS or key in fields or not FIELDS[key].fullmatch(value):
+            raise Refused(f"bad manifest line: {line!r}")
+        fields[key] = value
+    if set(fields) != set(FIELDS):
+        raise Refused("manifest incomplete")
+    if fields["version"] != version:
+        raise Refused(f"manifest is for {fields['version']}, not {version}")
+    if int(fields["seq"]) < installed_seq(conf):
+        raise Refused(f"not newer than what is installed (seq {fields['seq']} <= {installed_seq(conf)})")
+    return fields
+
+
+def tarball_path(directory, fields):
+    return os.path.join(directory, f"cnircd-{fields['commit']}.tar.gz")
+
+
+def check_tarball(path, fields):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(65536):
+            digest.update(chunk)
+    if digest.hexdigest() != fields["sha256"]:
+        raise Refused("tarball does not match the signed checksum")
+
+
+def script(conf, log, name, *args):
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "XDG_RUNTIME_DIR") if k in os.environ}
+    env["JOBS"] = conf["jobs"]
+    env.update({k: conf[k] for k in NODE_ENV if k in conf})
+    with open(log, "ab") as out:
+        rc = subprocess.run([os.path.join(conf["scripts_dir"], name), *args], env=env,
+                            stdout=out, stderr=subprocess.STDOUT).returncode
+    return rc
+
+
+def is_current(conf, fields):
+    """This very release is already the installed one (a run resumed after a failure elsewhere)."""
+    live = os.path.realpath(os.path.join(conf["ircd_dir"], "bin"))
+    mine = os.path.realpath(os.path.join(conf["ircd_dir"] + "-rel", fields["commit"], "bin"))
+    if int(fields["seq"]) != installed_seq(conf):
+        return False
+    if live != mine:
+        raise Refused(f"seq {fields['seq']} is installed but with another build")
+    return True
+
+
+def prepare(conf, version, log):
+    directory = os.path.join(conf["state_dir"], "releases", version)
+    shutil.rmtree(directory, ignore_errors=True)
+    os.makedirs(directory)
+    base = f"{conf['base_url'].rstrip('/')}/{version}"
+    fetch(conf, f"{base}/manifest", MAX_MANIFEST, os.path.join(directory, "manifest"))
+    fetch(conf, f"{base}/manifest.sig", MAX_MANIFEST, os.path.join(directory, "manifest.sig"))
+    fields = read_manifest(conf, directory, version)
+    if is_current(conf, fields):
+        return "CURRENT"
+    tarball = tarball_path(directory, fields)
+    fetch(conf, f"{base}/{os.path.basename(tarball)}", MAX_TARBALL, tarball)
+    check_tarball(tarball, fields)
+    with open(tarball + ".sha256", "w") as f:
+        f.write(f"{fields['sha256']}  {os.path.basename(tarball)}\n")
+    built = os.path.join(conf["ircd_dir"] + "-rel", fields["commit"])
+    marker = os.path.join(conf["state_dir"], f"built-{fields['commit']}")
+    if not (os.path.isdir(built) and os.path.exists(marker)):
+        shutil.rmtree(built, ignore_errors=True)  # leftover of an interrupted build, never the live one
+        if script(conf, log, "node-build.sh", conf["ircd_dir"], tarball) != 0:
+            raise Refused("build failed")
+        open(marker, "w").close()
+    if script(conf, log, "node-upgrade.sh", conf["ircd_dir"], fields["commit"], "--dry-run") != 0:
+        raise Refused("dry run failed (config check)")
+    return "READY"
+
+
+def heartbeat_ok(conf, commit, since):
+    """The module writes '<commit> linked' (or 'alone') every few seconds."""
+    try:
+        if os.path.getmtime(conf["heartbeat"]) < since:
+            return False
+        with open(conf["heartbeat"]) as f:
+            return f.read().split() == [commit, "linked"]
+    except OSError:
+        return False
+
+
+def apply(conf, version, log):
+    directory = os.path.join(conf["state_dir"], "releases", version)
+    if not os.path.exists(os.path.join(directory, "manifest")):
+        raise Refused("not prepared")
+    fields = read_manifest(conf, directory, version)  # verified again: the disk may have changed
+    if is_current(conf, fields):
+        return "CURRENT"
+    check_tarball(tarball_path(directory, fields), fields)
+    if not os.path.exists(os.path.join(conf["state_dir"], f"built-{fields['commit']}")):
+        raise Refused("not built")
+    started = time.time()
+    if script(conf, log, "node-upgrade.sh", conf["ircd_dir"], fields["commit"], "--yes") != 0:
+        raise Refused("upgrade failed")
+    # node-upgrade.sh exits 0 also when it had to roll back by itself: check which binary is in place.
+    live = os.path.realpath(os.path.join(conf["ircd_dir"], "bin"))
+    if live != os.path.realpath(os.path.join(conf["ircd_dir"] + "-rel", fields["commit"], "bin")):
+        raise Refused("new ircd did not start: rolled back")
+    deadline = started + int(conf["heartbeat_timeout"])
+    while time.time() < deadline:
+        if heartbeat_ok(conf, fields["commit"], started):
+            with open(os.path.join(conf["state_dir"], "installed_seq"), "w") as f:
+                f.write(fields["seq"] + "\n")
+            return "DONE"
+        time.sleep(1)
+    if script(conf, log, "node-downgrade.sh", conf["ircd_dir"]) != 0:
+        raise Refused("did not relink AND rollback failed: needs a human")
+    raise Refused("did not relink: rolled back")
+
+
+def set_status(conf, text, show=True):
+    path = os.path.join(conf["state_dir"], "status")
+    with open(path + ".new", "w") as f:
+        f.write(text + "\n")
+    os.replace(path + ".new", path)
+    if show:
+        print(text)
+
+
+def run_action(conf, action, version, run):
+    """Everything after the arguments: status file lines are "<STATE> <version> <run> [reason]"."""
+    def answer(state, reason="", show=True):
+        set_status(conf, f"{state} {version} {run} {reason}".rstrip(), show)
+
+    if conf["enabled"] != "1":
+        answer("FAIL", "updates are disabled on this node")
+        return 1
+    with open(os.path.join(conf["state_dir"], "lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("FAIL another update is running")
+            return 1
+        log = os.path.join(conf["state_dir"], "update.log")
+        answer("PREPARING" if action == "prepare" else "APPLYING", show=False)
+        try:
+            result = {"prepare": prepare, "apply": apply}[action](conf, version, log)
+        except Exception as e:  # any surprise is a refusal, never a half-done "ok"
+            answer("FAIL", " ".join(str(e).split())[:160])
+            return 1
+        answer(result)
+    return 0
+
+
+def serve(conf):
+    only = open(os.path.join(conf["state_dir"], "serve.lock"), "w")
+    try:
+        fcntl.flock(only, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit(0)  # already running: cron may start us as often as it likes
+    path = os.path.join(conf["state_dir"], "request")
+    while True:
+        try:
+            with open(path, "rb") as f:
+                age = time.time() - os.fstat(f.fileno()).st_mtime
+                words = f.read(100).decode("ascii", "replace").split()
+            os.remove(path)
+            if age > REQUEST_MAX_AGE:
+                print(f"ignored a request {age:.0f} s old", flush=True)
+                continue
+        except FileNotFoundError:
+            time.sleep(1)
+            continue
+        if (len(words) == 3 and words[0] in ("prepare", "apply") and VERSION_RE.fullmatch(words[1])
+                and re.fullmatch(r"[0-9]{1,15}", words[2])):
+            run_action(conf, *words)
+        else:
+            print("ignored a malformed request", flush=True)
+        sys.stdout.flush()
+
+
+def main(argv):
+    if len(argv) < 3 or argv[2] not in ("prepare", "apply", "status", "serve"):
+        print(__doc__)
+        return 2
+    try:
+        conf = load_conf(argv[1])
+    except (Refused, OSError) as e:
+        print(f"FAIL conf: {e}")
+        return 1
+    os.makedirs(conf["state_dir"], mode=0o700, exist_ok=True)
+    if argv[2] == "status":
+        try:
+            with open(os.path.join(conf["state_dir"], "status")) as f:
+                print(f.read().strip())
+        except FileNotFoundError:
+            print("IDLE")
+        return 0
+    if argv[2] == "serve":
+        serve(conf)
+    version = argv[3] if len(argv) == 4 else ""
+    if not VERSION_RE.fullmatch(version):
+        print("FAIL not a version number")
+        return 1
+    return run_action(conf, argv[2], version, "0")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
