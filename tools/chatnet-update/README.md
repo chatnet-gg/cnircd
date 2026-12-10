@@ -9,7 +9,8 @@ back. Linux and FreeBSD. **FreeBSD support is not yet tested on a real FreeBSD h
 Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools.
 
 1. Load the module (`loadmodule "extensions/cn_update";`, already in `chatnet-common.conf`).
-2. Give `oper:update` to the privset of the people who may upgrade.
+2. The people who may upgrade get `privset = "netadmin";` in their operator{} / saslop{} block (it is `admin` plus
+   `oper:update`, defined in `chatnet-common.conf`, so it exists on every server).
 3. Dry run, read it, then add `--apply`:
 
        ./install-node.sh --ircd-dir ~/ircd --coordinator hub.example.net --signers allowed_signers --seq 1 \
