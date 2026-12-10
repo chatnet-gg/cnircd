@@ -9,10 +9,11 @@
  *     spool <dir>            shared with the agent (its state_dir): request, status, heartbeat
  *     coordinator <server>   the only server whose PREPARE/GO are obeyed; UPDATE is run there
  *     interval 2             seconds between ticks
- *     remote_on no           yes = an oper of another server may switch this one on and off
+ *     remote_on yes          like a remote REHASH: opers of any server may switch this one on and off (no = local only)
  *     always_on no           yes = no need to switch it on first
  *
- * OFF BY DEFAULT: a server takes part only after UPDATE ON, and switches itself off again when the time is over.
+ * OFF BY DEFAULT: a server takes part only after UPDATE ON (from any server, `UPDATE ON *` for all of them), and
+ * switches itself off again when the time is over.
  *   only read by the coordinator:
  *     expect <server>        must be linked for UPDATE START (repeat); catches a server that is split away
  *     first <server>         upgraded before everybody else (the test server)
@@ -284,7 +285,8 @@ load_conf(void)
 	cfg_interval = 2;
 	cfg_prepare_timeout = 3600;
 	cfg_node_timeout = 900;
-	cfg_remote_on = cfg_always_on = false;
+	cfg_remote_on = true;
+	cfg_always_on = false;
 
 	confpath(NULL, CNU_CONF, path, sizeof path);
 	if ((f = fopen(path, "r")) == NULL)
@@ -297,7 +299,7 @@ load_conf(void)
 		if ((value = strtok_r(NULL, " \t\r\n", &save)) == NULL)
 			continue;
 		if (!strcmp(key, "remote_on"))
-			cfg_remote_on = !strcmp(value, "yes");
+			cfg_remote_on = strcmp(value, "no") != 0;
 		else if (!strcmp(key, "always_on"))
 			cfg_always_on = !strcmp(value, "yes");
 		else if (!strcmp(key, "spool"))
@@ -752,12 +754,12 @@ me_cnupdate(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sou
 
 	if (!strcmp(sub, "SWITCH"))
 	{
-		/* from an oper on another server: only where the local conf allows it */
+		/* from an oper on another server, as with a remote REHASH; the privilege is checked here too */
 		if (!IsPerson(source_p) || !IsOper(source_p) || !HasPrivilege(source_p, "oper:update"))
 			return;
 		if (!cfg_remote_on)
 		{
-			cnu_note("%s tried to switch %s from outside: remote_on is not set here", source_p->name, me.name);
+			cnu_note("%s tried to switch %s from outside: this server has remote_on no", source_p->name, me.name);
 			sendto_one_notice(source_p, ":UPDATE: %s only accepts ON/OFF from its own opers", me.name);
 			return;
 		}
