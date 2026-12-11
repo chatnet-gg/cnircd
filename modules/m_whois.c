@@ -62,6 +62,7 @@ int doing_whois_hook;
 int doing_whois_global_hook;
 int doing_whois_channel_visibility_hook;
 int doing_whois_show_idle_hook;
+int doing_whois_operstring_hook;
 
 mapi_clist_av1 whois_clist[] = { &whois_msgtab, NULL };
 mapi_hlist_av1 whois_hlist[] = {
@@ -69,6 +70,7 @@ mapi_hlist_av1 whois_hlist[] = {
 	{ "doing_whois_global",			&doing_whois_global_hook },
 	{ "doing_whois_channel_visibility",	&doing_whois_channel_visibility_hook },
 	{ "doing_whois_show_idle",		&doing_whois_show_idle_hook },
+	{ "doing_whois_operstring",		&doing_whois_operstring_hook },
 	{ NULL, NULL }
 };
 
@@ -299,7 +301,7 @@ single_whois(struct Client *source_p, struct Client *target_p, int operspy)
 		sendto_one_numeric(source_p, RPL_AWAY, form_str(RPL_AWAY),
 				   target_p->name, target_p->user->away);
 
-	char *s = NULL;
+	const char *s = NULL;
 	if (IsService(target_p))
 	{
 		s = ConfigFileEntry.servicestring;
@@ -321,8 +323,11 @@ single_whois(struct Client *source_p, struct Client *target_p, int operspy)
 		}
 		else if (!ConfigFileEntry.hide_opers_in_whois && SeesOper(target_p, source_p))
 		{
-			s = IsAdmin(target_p) ? GlobalSetOptions.adminstring :
-			    GlobalSetOptions.operstring;
+			hook_data_whois_operstring odata = { source_p, target_p,
+				IsAdmin(target_p) ? GlobalSetOptions.adminstring : GlobalSetOptions.operstring };
+
+			call_hook(doing_whois_operstring_hook, &odata);
+			s = odata.operstring;
 		}
 	}
 	if (s != NULL)

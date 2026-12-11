@@ -18,6 +18,7 @@ extension_modules = [
   'cn_svsjoin',
   'cn_ip_cloak',
   'cn_history',
+  'cn_swhois',
   'cn_jail',
   'cn_uplink',
   'cn_whois_notify',

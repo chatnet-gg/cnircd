@@ -103,6 +103,14 @@ typedef struct
 	struct Client *target;
 } hook_data_client;
 
+/* "doing_whois_operstring": the public oper line (313) of target, a module may replace the text */
+typedef struct
+{
+	struct Client *client;
+	struct Client *target;
+	const char *operstring;
+} hook_data_whois_operstring;
+
 typedef struct
 {
 	struct Client *client;
