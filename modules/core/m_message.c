@@ -130,7 +130,15 @@ mapi_cap_list_av2 message_cap_list[] = {
 	{ 0, NULL, NULL, NULL }
 };
 
-DECLARE_MODULE_AV2(message, modinit, moddeinit, message_clist, NULL, NULL, message_cap_list, NULL, message_desc);
+static int h_privmsg_channel_delivered;
+
+/* fires only for messages that were sent to the whole channel */
+mapi_hlist_av1 message_hlist[] = {
+	{ "privmsg_channel_delivered", &h_privmsg_channel_delivered },
+	{ NULL, NULL }
+};
+
+DECLARE_MODULE_AV2(message, modinit, moddeinit, message_clist, message_hlist, NULL, message_cap_list, NULL, message_desc);
 
 static int build_target_list(enum message_type msgtype,
 			     struct Client *client_p,
@@ -769,6 +777,9 @@ msg_channel(enum message_type msgtype,
 			sendto_channel_flags_tags(client_p, ALL_MEMBERS, source_p, chptr,
 				cli_cap, NOCAPS, serv_cap, NOCAPS,
 				msgbuf_p->n_tags, msgbuf_p->tags, fmt, cmdname[msgtype], chptr->chname, text);
+
+			hdata.text = text;
+			call_hook(h_privmsg_channel_delivered, &hdata);
 		}
 	}
 	else if(chptr->mode.mode & MODE_OPMODERATE &&

@@ -50,6 +50,7 @@ static rb_bh *member_heap;
 static void free_topic(struct Channel *chptr);
 
 static int h_can_join;
+static int h_channel_destroy;
 static int h_can_send;
 int h_get_channel_access;
 
@@ -68,6 +69,7 @@ init_channels(void)
 	member_heap = rb_bh_create(sizeof(struct membership), MEMBER_HEAP_SIZE, "member_heap");
 
 	h_can_join = register_hook("can_join");
+	h_channel_destroy = register_hook("channel_destroy");
 	h_can_send = register_hook("can_send");
 	h_get_channel_access = register_hook("get_channel_access");
 }
@@ -420,6 +422,9 @@ void
 destroy_channel(struct Channel *chptr)
 {
 	rb_dlink_node *ptr, *next_ptr;
+	hook_data_channel hdata = { .chptr = chptr };
+
+	call_hook(h_channel_destroy, &hdata);
 
 	RB_DLINK_FOREACH_SAFE(ptr, next_ptr, chptr->invites.head)
 	{
