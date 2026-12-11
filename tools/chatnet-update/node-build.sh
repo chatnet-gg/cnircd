@@ -32,7 +32,9 @@ echo "== 3. compile into $PREFIX (nice 10, nothing live is touched)"
 rm -rf "$SRC"; mkdir -p "$SRC"
 tar xzf "$TB" -C "$SRC" --strip-components=1
 cd "$SRC"
-nice -n 10 meson setup build --prefix="$PREFIX" --optimization 2 -Dopenssl=enabled > "$SRC/meson-setup.log" 2>&1 || { tail -20 "$SRC/meson-setup.log"; echo "STOP: meson setup failed"; exit 1; }
+# the ChatNet standard loads the spam filter: without libhyperscan the build must fail, not lose the module
+HS=; if [ "${NO_STD:-0}" != 1 ] && grep -q '^loadmodule "extensions/filter"' etc/chatnet-common.conf; then HS=-Dhyperscan=enabled; fi
+nice -n 10 meson setup build --prefix="$PREFIX" --optimization 2 -Dopenssl=enabled $HS > "$SRC/meson-setup.log" 2>&1 || { tail -20 "$SRC/meson-setup.log"; echo "STOP: meson setup failed"; exit 1; }
 nice -n 10 ninja -j"${JOBS:-2}" -C build > "$SRC/ninja.log" 2>&1 || { tail -30 "$SRC/ninja.log"; echo "STOP: build failed"; exit 1; }
 meson install -C build > "$SRC/install.log" 2>&1 || { tail -20 "$SRC/install.log"; echo "STOP: install failed"; exit 1; }
 

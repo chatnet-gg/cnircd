@@ -6,7 +6,10 @@ back. Linux and FreeBSD. **FreeBSD support is not yet tested on a real FreeBSD h
 
 ## Once per server (as the ircd user, never root)
 
-Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools.
+Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools, and libhyperscan with its headers for the
+spam filter. `allowed_signers` in this directory holds the public release keys.
+
+The first release with this module (1.5.0) is installed by hand; the command upgrades to the releases after it.
 
 1. Load the module (`loadmodule "extensions/cn_update";`, already in `chatnet-common.conf`).
 2. The people who may upgrade get `privset = "netadmin";` in their operator{} / saslop{} block (it is `admin` plus
@@ -23,7 +26,7 @@ Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools.
 ## On upgrade day
 
     /UPDATE ON *            every server, for 24 hours (from any server, like a remote REHASH)
-    /UPDATE START 1.5.0     on the coordinator
+    /UPDATE START 1.5.1     on the coordinator
     /UPDATE STATUS          progress, and why a run failed
     /UPDATE ABORT           no more servers are touched
     /UPDATE OFF *
@@ -33,7 +36,7 @@ last. Any failure stops the run. Users get a network-wide notice before the firs
 
 ## Making a release (release manager)
 
-    ./make-release.sh <cnircd git dir> <tag> 1.5.0 <seq> <private key> <web dir>
+    ./make-release.sh <cnircd git dir> <tag> <version> <seq> <private key> <web dir>
 
 `seq` must grow at every release.
 
