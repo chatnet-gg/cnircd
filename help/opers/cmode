@@ -43,6 +43,9 @@ NO PARAMETERS:
   ?  +T     - No NOTICEs allowed in the channel.
   ?  +S     - Only users connected via SSL/TLS may join the channel while this 
               mode is set. Users already in the channel are not affected.
+  ?  +H     - History. The channel keeps its recent messages in memory
+              (up to 100, for 24 hours) and people who join can read
+              them. Nothing is kept while the channel is +s or +p.
 
 WITH PARAMETERS:
      +f     - Forward.  Forwards users who cannot join because of +i,
