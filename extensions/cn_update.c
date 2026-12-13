@@ -248,6 +248,25 @@ armed_until(void)
 	return when > rb_current_time() ? when : 0;
 }
 
+/* who switched it on: the second line of the same file (a file without one just gives an empty name) */
+static void
+armed_by(char *who, size_t len)
+{
+	char path[PATH_MAX], line[96];
+	FILE *f;
+
+	who[0] = '\0';
+	snprintf(path, sizeof path, "%s/%s", cfg_spool, CNU_ARMED);
+	if ((f = fopen(path, "r")) == NULL)
+		return;
+	if (fgets(line, sizeof line, f) != NULL && fgets(line, sizeof line, f) != NULL)
+	{
+		line[strcspn(line, "\r\n")] = '\0';
+		rb_strlcpy(who, line, len);
+	}
+	fclose(f);
+}
+
 static bool
 is_on(void)
 {
@@ -257,11 +276,14 @@ is_on(void)
 static void
 set_switch(struct Client *source_p, int hours)
 {
-	char line[32];
+	char line[96];
 
 	if (hours > CNU_ON_MAX)
 		hours = CNU_ON_MAX;
-	snprintf(line, sizeof line, "%ld\n", hours > 0 ? (long)rb_current_time() + hours * 3600L : 0L);
+	if (hours > 0)
+		snprintf(line, sizeof line, "%ld\n%s\n", (long)rb_current_time() + hours * 3600L, source_p->name);
+	else
+		snprintf(line, sizeof line, "0\n");
 	if (!spool_write(CNU_ARMED, line))
 	{
 		sendto_one_notice(source_p, ":UPDATE: %s cannot write in %s", me.name, cfg_spool);
@@ -272,6 +294,31 @@ set_switch(struct Client *source_p, int hours)
 	else
 		cnu_note("%s switched upgrades OFF on %s", source_p->name, me.name);
 	sendto_one_notice(source_p, ":UPDATE: %s is now %s", me.name, hours > 0 ? "on" : "off");
+}
+
+/* the switch runs out on its own: say so once (and mark it off on disk) instead of going quiet */
+static void
+armed_expiry_note(void)
+{
+	char path[PATH_MAX], who[96];
+	long when = 0;
+	FILE *f;
+
+	if (cfg_always_on)
+		return;
+	snprintf(path, sizeof path, "%s/%s", cfg_spool, CNU_ARMED);
+	if ((f = fopen(path, "r")) == NULL)
+		return;
+	if (fscanf(f, "%ld", &when) != 1)
+		when = 0;
+	fclose(f);
+	if (when == 0 || when > rb_current_time())
+		return;
+	armed_by(who, sizeof who);
+	if (!spool_write(CNU_ARMED, "0\n"))
+		return;
+	cnu_note("upgrades switched OFF on %s: the time ran out%s%s", me.name,
+		 who[0] != '\0' ? ", it was switched on by " : "", who);
 }
 
 /* ---- configuration and saved state -------------------------------------------------------------------------- */
@@ -614,6 +661,7 @@ cnu_tick(void *unused)
 
 	if (cfg_spool[0] == '\0')
 		return;
+	armed_expiry_note();
 	if (am_coordinator())
 	{
 		RB_DLINK_FOREACH(ptr, global_serv_list.head)
@@ -779,8 +827,14 @@ mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 		if (cfg_always_on)
 			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is always on", my_build());
 		else if (until != 0)
-			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is on for %ld more minutes",
-					  my_build(), (long)(until - rb_current_time()) / 60);
+		{
+			char who[96];
+
+			armed_by(who, sizeof who);
+			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is on for %ld more minutes%s%s",
+					  my_build(), (long)(until - rb_current_time()) / 60,
+					  who[0] != '\0' ? ", switched on by " : "", who);
+		}
 		else
 			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is off", my_build());
 		if (am_coordinator() && phase != PH_IDLE)
