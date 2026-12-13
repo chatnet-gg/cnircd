@@ -112,10 +112,21 @@ valid_version(const char *s)
 	{
 		for (digits = 0; IsDigit(*s); s++)
 			digits++;
-		if (digits < 1 || digits > 3 || *s++ != (part < 2 ? '.' : '\0'))
+		if (digits < 1 || digits > 3)
+			return false;
+		if (part < 2 && *s++ != '.')
 			return false;
 	}
-	return true;
+
+	/* optional revision: a hotfix build of the same release, e.g. 1.5.0-2 (same rule as cn-update-agent) */
+	if (*s == '-')
+	{
+		for (s++, digits = 0; IsDigit(*s); s++)
+			digits++;
+		if (digits < 1 || digits > 3)
+			return false;
+	}
+	return *s == '\0';
 }
 
 static bool

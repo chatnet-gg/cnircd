@@ -40,6 +40,10 @@ last. Any failure stops the run. Users get a network-wide notice before the firs
 
 `seq` must grow at every release.
 
+A fix to an already released version does not need a new version number: publish it as a revision, `1.5.0-2`
+(`<version>` is `x.y.z` or `x.y.z-N`, N from 1 to 999), with a higher `seq`, and run `/UPDATE 1.5.0-2`. The version
+people see (tag, `/VERSION`, the site) stays 1.5.0; `seq` is what keeps the nodes from going backwards.
+
 ## What it protects against, and what it does not
 
 - Only signed, newer releases are installed. Nothing typed on IRC becomes a command, a path or a URL.
