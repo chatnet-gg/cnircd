@@ -1,5 +1,5 @@
 #!/bin/bash
-# Make a signed release directory.  make-release.sh <git_dir> <ref> <version> <seq> <signing_key> <out_dir>
+# Make a signed release directory.  make-release.sh <git_dir> <ref> <version> <seq> <signing_key> <out_dir>   (<version> is x.y.z or x.y.z-N for a fix of a released version)
 set -euo pipefail
 [ $# = 6 ] || { sed -n 2p "$0"; exit 2; }
 GIT=$1; REF=$2; V=$3; SEQ=$4; KEY=$5; OUT=$6/$V
