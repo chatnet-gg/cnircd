@@ -29,12 +29,13 @@
  * fewest users, and the coordinator last. One server at a time, and the next one only when the whole list is linked
  * again. Any failure or timeout stops the run: nobody gets a GO that did not come from a live coordinator.
  *
- * Oper command (privilege oper:update): UPDATE ON [hours] [server] | OFF [server] | STATUS   (on any server)
+ * Oper command (privilege oper:update): UPDATE ON [hours] [server] | OFF [server] | STATUS [server]   (on any server)
  *                                       UPDATE START <x.y.z> | ABORT                         (on the coordinator)
  *
  *   coordinator -> servers   ENCAP <mask> CNUPDATE PREPARE|GO|ASK <version> <run>
  *   server -> coordinator    ENCAP <coordinator> CNUPDATE STATE <version> <run> <state> [:reason]
  *   oper   -> servers        ENCAP <mask> CNUPDATE SWITCH <hours, 0 = off> -
+ *   oper   -> servers        ENCAP <mask> CNUPDATE STATUS - -     (every match answers the oper with a notice)
  */
 
 #include "stdinc.h"
@@ -780,6 +781,70 @@ start_run(struct Client *source_p, const char *version)
 			request("prepare", run_version, run_id);
 }
 
+/* the agent's cron job reopens serve.lock every minute, so its age says whether the agent is alive on this node */
+static void
+agent_seen_note(char *buf, size_t len)
+{
+	char path[PATH_MAX];
+	struct stat st;
+	long age;
+
+	snprintf(path, sizeof path, "%s/serve.lock", cfg_spool);
+	if (stat(path, &st) != 0)
+	{
+		rb_strlcpy(buf, ", agent NOT seen", len);
+		return;
+	}
+	age = (long)(rb_current_time() - st.st_mtime);
+	if (age < 0)
+		age = 0;
+	if (age > 150)
+		snprintf(buf, len, ", agent NOT seen for %ld minutes", age / 60);
+	else
+		snprintf(buf, len, ", agent seen %lds ago", age);
+}
+
+/* who = "this server" for the local oper, the server name for an answer that goes back across the network */
+static void
+report_status(struct Client *source_p, const char *who)
+{
+	char agent[64];
+	int i;
+
+	if (cfg_spool[0] == '\0' || cfg_coord[0] == '\0')
+	{
+		sendto_one_notice(source_p, ":UPDATE: %s: not configured here (%s)", who, CNU_CONF);
+		return;
+	}
+	agent_seen_note(agent, sizeof agent);
+	if (cfg_always_on)
+		sendto_one_notice(source_p, ":UPDATE: %s (build %s) is always on%s", who, my_build(), agent);
+	else
+	{
+		time_t until = armed_until();
+
+		if (until != 0)
+		{
+			char by[96];
+
+			armed_by(by, sizeof by);
+			sendto_one_notice(source_p, ":UPDATE: %s (build %s) is on for %ld more minutes%s%s%s", who, my_build(),
+					  (long)(until - rb_current_time()) / 60,
+					  by[0] != '\0' ? ", switched on by " : "", by, agent);
+		}
+		else
+			sendto_one_notice(source_p, ":UPDATE: %s (build %s) is off%s", who, my_build(), agent);
+	}
+	if (am_coordinator() && phase != PH_IDLE)
+	{
+		sendto_one_notice(source_p, ":UPDATE: %s, %s%s%s", run_version, phase_name[phase],
+				  run_reason[0] != '\0' ? ": " : "", run_reason);
+		for (i = 0; i < nnodes; i++)
+			sendto_one_notice(source_p, ":UPDATE:  %2d. %s: %s", i + 1, nodes[i].name,
+					  node_name[nodes[i].state]);
+	}
+}
+
 static void
 mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p, int parc, const char *parv[])
 {
@@ -815,36 +880,23 @@ mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 			set_switch(source_p, hours);
 		return;
 	}
+	if (!irccmp(parv[1], "STATUS"))
+	{
+		const char *mask = parc > 2 ? parv[2] : NULL;
+
+		/* with a server mask every matching server answers, this one too (UPDATE STATUS *) */
+		if (mask != NULL)
+		{
+			sendto_match_servs(source_p, mask, CAP_ENCAP, NOCAPS, "ENCAP %s CNUPDATE STATUS - -", mask);
+			if (!match(mask, me.name))
+				return;
+		}
+		report_status(source_p, mask != NULL ? me.name : "this server");
+		return;
+	}
 	if (cfg_spool[0] == '\0' || cfg_coord[0] == '\0')
 	{
 		sendto_one_notice(source_p, ":UPDATE: not configured here (%s)", CNU_CONF);
-		return;
-	}
-	if (!irccmp(parv[1], "STATUS"))
-	{
-		time_t until = armed_until();
-
-		if (cfg_always_on)
-			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is always on", my_build());
-		else if (until != 0)
-		{
-			char who[96];
-
-			armed_by(who, sizeof who);
-			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is on for %ld more minutes%s%s",
-					  my_build(), (long)(until - rb_current_time()) / 60,
-					  who[0] != '\0' ? ", switched on by " : "", who);
-		}
-		else
-			sendto_one_notice(source_p, ":UPDATE: this server (build %s) is off", my_build());
-		if (am_coordinator() && phase != PH_IDLE)
-		{
-			sendto_one_notice(source_p, ":UPDATE: %s, %s%s%s", run_version, phase_name[phase],
-					  run_reason[0] != '\0' ? ": " : "", run_reason);
-			for (i = 0; i < nnodes; i++)
-				sendto_one_notice(source_p, ":UPDATE:  %2d. %s: %s", i + 1, nodes[i].name,
-						  node_name[nodes[i].state]);
-		}
 		return;
 	}
 	if (!am_coordinator())
@@ -865,7 +917,7 @@ mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 			sendto_one_notice(source_p, ":UPDATE: nothing is running");
 	}
 	else
-		sendto_one_notice(source_p, ":Syntax: UPDATE ON [hours] [server] | OFF [server] | STATUS | START <x.y.z> | ABORT");
+		sendto_one_notice(source_p, ":Syntax: UPDATE ON [hours] [server] | OFF [server] | STATUS [server] | START <x.y.z> | ABORT");
 }
 
 /* ---- server to server --------------------------------------------------------------------------------------- */
@@ -876,6 +928,13 @@ me_cnupdate(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sou
 	const char *sub = parv[1], *version = parv[2], *run = parv[3];
 	char state[16], reason[200];
 
+	/* a read-only question from an oper elsewhere: answered even where update.conf is missing, so nobody has to guess */
+	if (!strcmp(sub, "STATUS"))
+	{
+		if (IsPerson(source_p) && IsOper(source_p) && HasPrivilege(source_p, "oper:update"))
+			report_status(source_p, me.name);
+		return;
+	}
 	if (cfg_spool[0] == '\0')
 		return;
 
