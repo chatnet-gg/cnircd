@@ -27,7 +27,7 @@ The first release with this module (1.5.0) is installed by hand; the command upg
 
     /UPDATE ON *            every server, for 24 hours (from any server, like a remote REHASH)
     /UPDATE START 1.5.1     on the coordinator
-    /UPDATE STATUS          progress, and why a run failed
+    /UPDATE STATUS [server] progress, and why a run failed; with a server mask (/UPDATE STATUS *) every matching server answers
     /UPDATE ABORT           no more servers are touched
     /UPDATE OFF *
 
