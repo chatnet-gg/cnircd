@@ -342,6 +342,7 @@ static void
 load_conf(void)
 {
 	char path[PATH_MAX], line[PATH_MAX + 32], *key, *value, *save;
+	struct stat st;
 	FILE *f;
 
 	cfg_spool[0] = cfg_coord[0] = cfg_first[0] = '\0';
@@ -352,6 +353,16 @@ load_conf(void)
 	cfg_final_delay = 60;
 	cfg_remote_on = true;
 	cfg_always_on = false;
+
+	/* A node laid out the standard way (<node>/etc/ircd.conf, <node>/update/) needs no update.conf: the spool is
+	 * <node>/update/spool and the coordinator is the one the program was built for. update.conf, when there,
+	 * overrides both (the coordinator itself needs it for the list of nodes). */
+	confpath(NULL, "../update/spool", path, sizeof path);
+	if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+	{
+		rb_strlcpy(cfg_spool, path, sizeof cfg_spool);
+		rb_strlcpy(cfg_coord, CN_UPDATE_COORDINATOR, sizeof cfg_coord);
+	}
 
 	confpath(NULL, CNU_CONF, path, sizeof path);
 	if ((f = fopen(path, "r")) == NULL)

@@ -13,3 +13,7 @@ foreach name, deps : tools
     install_rpath: rpath,
   )
 endforeach
+
+# the read-only comparison of a server's ircd.conf with the ChatNet standard
+install_data('chatnet-audit.py', install_dir: bindir, install_mode: 'rwxr-xr-x', rename: 'cnircd-audit')
+subdir('chatnet-update')

@@ -23,7 +23,9 @@ while read -r m; do [ -f "$PREFIX/modules/$m" ] || { echo "MISSING module $m"; m
 STDF=""
 if [ "${NO_STD:-0}" != 1 ]; then
   STDF=$(grep -E '^[[:space:]]*\.include' "$CONF" | grep -oE 'chatnet-[a-z]+\.conf' | sort -u)
-  echo "$STDF" | grep -qx chatnet-common.conf || stop "$CONF does not include chatnet-common.conf"
+  # the standard that ships inside the program (.include "standard/leaf.conf") comes with the new version: nothing to copy
+  if grep -qE '^[[:space:]]*\.include[[:space:]]+"standard/(hub|leaf|leaf-webirc)\.conf"' "$CONF"; then STDF=
+  else echo "$STDF" | grep -qx chatnet-common.conf || stop "$CONF includes neither standard/<role>.conf nor chatnet-common.conf"; fi
 fi
 CAND=$(mktemp -d /tmp/cnrollout-cand.XXXXXX); trap 'rm -rf "$CAND"' EXIT
 cp "$CONF" "$CAND/ircd.conf"
