@@ -61,7 +61,7 @@ echo "== 3c. the ChatNet standard (modules/privsets per role) and the audit tool
 mkdir -p "$PREFIX/chatnet"
 cp "$SRC/tools/chatnet-audit.py" "$PREFIX/chatnet/"
 # nodes not yet on the standard that ships inside the program still keep their own copies: hand them the new ones
-for s in common clients webirc; do cp "$SRC/standard/$s.conf" "$PREFIX/chatnet/chatnet-$s.conf"; done
+for s in common clients webirc swhois; do cp "$SRC/standard/$s.conf" "$PREFIX/chatnet/chatnet-$s.conf"; done
 ls "$PREFIX/chatnet" | sed 's/^/   /'
 
 echo "== 4. what we got"

@@ -26,6 +26,10 @@ if [ "${NO_STD:-0}" != 1 ]; then
   # the standard that ships inside the program (.include "standard/leaf.conf") comes with the new version: nothing to copy
   if grep -qE '^[[:space:]]*\.include[[:space:]]+"standard/(hub|leaf|leaf-webirc)\.conf"' "$CONF"; then STDF=
   else echo "$STDF" | grep -qx chatnet-common.conf || stop "$CONF includes neither standard/<role>.conf nor chatnet-common.conf"; fi
+  # a chatnet-*.conf this release does not carry is the node's own: it is left as it is, never a reason to stop
+  keep=""; for f in $STDF; do
+    if [ -f "$PREFIX/chatnet/$f" ]; then keep="$keep $f"; else echo "== $f is not part of this release: left as it is"; fi
+  done; STDF=$(echo $keep)
 fi
 CAND=$(mktemp -d /tmp/cnrollout-cand.XXXXXX); trap 'rm -rf "$CAND"' EXIT
 cp "$CONF" "$CAND/ircd.conf"
