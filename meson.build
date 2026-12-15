@@ -260,7 +260,7 @@ subdir('tools')
 subdir('modules')
 subdir('extensions')
 subdir('help')
-subdir('etc')
+subdir('standard')
 subdir('doc')
 
 subdir('tests')

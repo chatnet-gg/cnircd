@@ -34,11 +34,11 @@ One folder holds everything the update needs, inside the server's own:
       update/                                everything the update needs; nothing in it is edited by hand
         cn-update-agent, node-*.sh, allowed_signers, agent.conf   the agent and its scripts
         spool/                the agent's state
-        releases/<commit>/    each built version (bin/, modules/, help/, etc/standard/); `bin` points into one of them
+        releases/<commit>/    each built version (bin/, modules/, help/, standard/); `bin` points into one of them
         src/<commit>/         the source it was built from
         local-modules/        your own modules, rebuilt with every release (next section)
 
-The standard configuration is inside every release (`releases/<commit>/etc/standard/`), so switching to a new version
+The standard configuration is inside every release (`releases/<commit>/standard/`), so switching to a new version
 switches the standard too; the server's own `etc/ircd.conf` is never rewritten.
 
 A server installed the old way keeps working and keeps upgrading, whatever it is called: the agent reads `REL_DIR`,

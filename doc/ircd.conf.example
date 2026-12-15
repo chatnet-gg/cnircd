@@ -5,7 +5,7 @@
  * address, the routing operator hashes) and with your own details. Nothing else has to change.
  *
  * What every ChatNet server shares -- modules, privilege sets, service aliases, channel and general settings, DNS
- * blacklists -- is part of the program (etc/standard/, installed by `meson install`) and comes in with the single
+ * blacklists -- is part of the program (standard/, installed by `meson install`) and comes in with the single
  * .include below. It is replaced by every new version: do not copy it and do not edit it. Whatever you write here applies
  * to your server only.
  *

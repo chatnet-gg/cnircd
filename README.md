@@ -35,7 +35,8 @@ That is the whole installation. It leaves one folder, `~/cnircd`, with everythin
   bin/        the server and its tools (solanum, cnircd-audit, solanum-mkpasswd ...)
   modules/    the modules, ChatNet's included
   help/       the /HELP files
-  etc/        your configuration: ircd.conf.example, reference.conf, and the standard in etc/standard/
+  etc/        your configuration: ircd.conf.example, reference.conf (and your ircd.conf)
+  standard/   the ChatNet standard configuration: part of the program, replaced by every version, never edited
   logs/       the logs
   var/        the server's data
   update/     the network upgrade: its agent, the built versions, their sources, local modules (nothing to edit)

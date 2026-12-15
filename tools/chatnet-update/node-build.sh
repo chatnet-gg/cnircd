@@ -44,7 +44,7 @@ if [ -d "$LM" ] && [ -n "$(ls -A "$LM" 2>/dev/null)" ]; then
   done
 fi
 # the ChatNet standard loads the spam filter: without libhyperscan the build must fail, not lose the module
-HS=; if [ "${NO_STD:-0}" != 1 ] && grep -q '^loadmodule "extensions/filter"' etc/standard/common.conf; then HS=-Dhyperscan=enabled; fi
+HS=; if [ "${NO_STD:-0}" != 1 ] && grep -q '^loadmodule "extensions/filter"' standard/common.conf; then HS=-Dhyperscan=enabled; fi
 nice -n 10 meson setup build --prefix="$PREFIX" --optimization 2 -Dopenssl=enabled $HS > "$SRC/meson-setup.log" 2>&1 || { tail -20 "$SRC/meson-setup.log"; echo "STOP: meson setup failed"; exit 1; }
 nice -n 10 ninja -j"${JOBS:-2}" -C build > "$SRC/ninja.log" 2>&1 || { tail -30 "$SRC/ninja.log"; echo "STOP: build failed"; exit 1; }
 meson install -C build > "$SRC/install.log" 2>&1 || { tail -20 "$SRC/install.log"; echo "STOP: install failed"; exit 1; }
@@ -61,7 +61,7 @@ echo "== 3c. the ChatNet standard (modules/privsets per role) and the audit tool
 mkdir -p "$PREFIX/chatnet"
 cp "$SRC/tools/chatnet-audit.py" "$PREFIX/chatnet/"
 # nodes not yet on the standard that ships inside the program still keep their own copies: hand them the new ones
-for s in common clients webirc; do cp "$SRC/etc/standard/$s.conf" "$PREFIX/chatnet/chatnet-$s.conf"; done
+for s in common clients webirc; do cp "$SRC/standard/$s.conf" "$PREFIX/chatnet/chatnet-$s.conf"; done
 ls "$PREFIX/chatnet" | sed 's/^/   /'
 
 echo "== 4. what we got"

@@ -8,9 +8,9 @@ chatnet-audit.py -- compare a server's ircd.conf with the ChatNet standard and p
           leaf         a server that serves users:       + standard/clients.conf
           leaf-webirc  a server with a web gateway:      + standard/webirc.conf
 
-The standard lives in etc/standard/ of this repository and of every installation (--std defaults to ../etc/standard next
-to this script). The configuration that is checked is the file plus everything it .include's; an include such as
-"standard/leaf.conf" is looked up next to the file first and then in the standard's own etc/. Read-only. Exit status =
+The standard lives in standard/ of this repository and of every installation (--std defaults to ../standard next to
+this script). The configuration that is checked is the file plus everything it .include's; an include such as
+"standard/leaf.conf" is looked up next to the file first and then next to the standard. Read-only. Exit status =
 number of DIFF lines.
 """
 import ipaddress
@@ -76,7 +76,7 @@ def main():
         print(__doc__)
         return 2
     conf, role = sys.argv[1], sys.argv[2]
-    std_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "etc", "standard")
+    std_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "standard")
     if "--std" in sys.argv:
         std_dir = sys.argv[sys.argv.index("--std") + 1]
     ETC_FALLBACK = os.path.dirname(os.path.abspath(std_dir))

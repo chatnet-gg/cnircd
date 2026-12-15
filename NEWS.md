@@ -2,7 +2,7 @@
 
 ## cnircd (unreleased)
 
-- **The ChatNet standard configuration ships with the program.** It is installed in `etc/standard/` and a server's `ircd.conf`
+- **The ChatNet standard configuration ships with the program.** It is installed in `standard/` and a server's `ircd.conf`
   pulls it in with one line (`.include "standard/leaf.conf"`, `hub.conf` or `leaf-webirc.conf`); a new version brings the new
   standard by itself. Servers that include their own copies of `chatnet-*.conf` keep working.
 - **`ninja install` sets up a whole server**: the program, its modules, the standard, an example `ircd.conf`, and the network

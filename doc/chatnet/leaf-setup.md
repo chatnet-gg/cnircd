@@ -35,7 +35,7 @@ The server wants a TLS certificate and DH parameters. A self-signed one is fine 
 
 Open `ircd.conf` and fill in the `<<-- ... -->>` placeholders. It holds only what is local to your server. Everything
 that is the same on every ChatNet server (modules, privilege sets, service aliases, classes, channel and general
-settings, DNS blacklists) is the standard that comes with the program, in `etc/standard/`, pulled in by the single line at
+settings, DNS blacklists) is the standard that comes with the program, in `standard/`, pulled in by the single line at
 the top of `ircd.conf`:
 
 | the server is | the line |
@@ -44,7 +44,7 @@ the top of `ircd.conf`:
 | a leaf with a web gateway | `.include "standard/leaf-webirc.conf"` |
 | a hidden hub (no users) | `.include "standard/hub.conf"` |
 
-Do not copy or edit the files in `etc/standard/`: every new version replaces them, so you can never be running an old
+Do not copy or edit the files in `standard/`: every new version replaces them, so you can never be running an old
 standard. If you need something different for your box, say it in `ircd.conf` (for example a `class "users"` block with your
 own `max_number`: the later definition wins).
 
