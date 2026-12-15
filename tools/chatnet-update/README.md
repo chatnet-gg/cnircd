@@ -65,7 +65,7 @@ build stops and nothing live is touched. Other libraries are added the normal me
 ## On upgrade day
 
     /UPDATE ON *            every server, for 24 hours (from any server, like a remote REHASH)
-    /UPDATE START 1.5.1     on the coordinator
+    /UPDATE START 1.5.1     from any server: the coordinator is asked and answers you (the server must be listed in update.conf)
     /UPDATE STATUS [server] progress, and why a run failed; with a server mask (/UPDATE STATUS *) every matching server answers
     /UPDATE ABORT           no more servers are touched
     /UPDATE OFF *
