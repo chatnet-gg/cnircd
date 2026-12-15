@@ -5,6 +5,7 @@
 # The ircd runs with the installation as its working directory, which is how "standard/leaf.conf" is found.
 install_data(
   'common.conf',
+  'classes.conf',
   'clients.conf',
   'webirc.conf',
   'hub.conf',
