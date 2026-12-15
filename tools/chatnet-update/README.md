@@ -23,6 +23,36 @@ The first release with this module (1.5.0) is installed by hand; the command upg
    `userunit:UNIT`, `cron`, or `pm2:NAME`.
 4. `REHASH` is enough to read `update.conf`.
 
+## Where things are
+
+Two folders per server, and both say what they are:
+
+    ~/ircd/              the live server: etc/, etc-live/, logs/, var/, and bin -> the release it runs
+    ~/cn-update/         everything the update needs
+        cn-update-agent, node-*.sh, allowed_signers, agent.conf, spool/   the agent and its state
+        releases/<commit>/    each built version (bin/, modules/, help/); `ircd/bin` points into one of them
+        src/<commit>/         the source it was built from
+        local-modules/        your own modules, rebuilt with every release (next section)
+
+`install-node.sh` creates this layout. A server installed earlier keeps working as it is (`<ircd_dir>-rel/` and
+`~/cnircd-build/`): `REL_DIR`, `SRC_DIR` and `LOCAL_MODULES_DIR` in `agent.conf` choose the folders, and without them
+the old names apply.
+
+## Local modules (a game bot, a private extension)
+
+A module that is not in cnircd must be rebuilt against every new release, or the new build lacks it and the upgrade
+stops ("MISSING module"). Put it in `~/cn-update/local-modules/<name>/` with a `meson.build` of its own:
+
+    shared_module('m_mymodule', 'm_mymodule.c',
+      name_prefix: '', name_suffix: 'so',
+      dependencies: [libircd_dep, librb_dep, global_include_dep],
+      install: true, install_dir: moduledir / 'extensions')
+
+`node-build.sh` copies every folder there into the source tree (`extensions/local/`) before the usual `meson setup`
+and `ninja`, so it is compiled and installed into the release together with cnircd. If it does not compile the
+build stops and nothing live is touched. Other libraries are added the normal meson way
+(`curl_dep = dependency('libcurl')`).
+
 ## On upgrade day
 
     /UPDATE ON *            every server, for 24 hours (from any server, like a remote REHASH)
