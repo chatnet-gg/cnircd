@@ -24,8 +24,8 @@ jobs:
 
       - name: Attempt rebase onto upstream Solanum
         run: |
-          chmod +x sync-upstream.sh
-          ./sync-upstream.sh
+          chmod +x tools/sync-upstream.sh
+          ./tools/sync-upstream.sh
 
       - name: Push rebased branch and open/update PR
         env:
@@ -36,4 +36,4 @@ jobs:
             gh pr create \
               --head upstream-sync \
               --title "Sync: rebase ChatNet patches onto latest Solanum" \
-              --body "Automated monthly rebase of ChatNet's patches (see README.chatnet.md) onto the latest upstream Solanum. Review the diff, make sure cnircd still builds (meson setup build && meson compile -C build), then merge."
+              --body "Automated monthly rebase of ChatNet's patches (see doc/chatnet/upstream-sync.md) onto the latest upstream Solanum. Review the diff, make sure cnircd still builds (meson setup build && meson compile -C build), then merge."
