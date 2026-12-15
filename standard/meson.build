@@ -6,6 +6,7 @@
 install_data(
   'common.conf',
   'classes.conf',
+  'swhois.conf',
   'clients.conf',
   'webirc.conf',
   'hub.conf',

@@ -83,7 +83,7 @@ A fix to an already released version does not need a new version number: publish
 (`<version>` is `x.y.z` or `x.y.z-N`, N from 1 to 999), with a higher `seq`, and run `/UPDATE 1.5.0-2`. The version
 people see (tag, `/VERSION`, the site) stays 1.5.0; `seq` is what keeps the nodes from going backwards.
 
-The tarball also carries `etc/chatnet-{common,clients,webirc}.conf`, copies of `standard/{common,clients,webirc}.conf`
+The tarball also carries `etc/chatnet-{common,clients,webirc,swhois}.conf`, copies of `standard/{common,clients,webirc,swhois}.conf`
 that are not in the repository. The `node-build.sh` and `node-upgrade.sh` that were installed on the servers with 1.5.0
 look for the standard there; without the copies they stop at the build. Once every server has the scripts of this
 version (`install-node.sh` copies them), the block in `make-release.sh` can go.
