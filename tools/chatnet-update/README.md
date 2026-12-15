@@ -7,41 +7,49 @@ back. Linux and FreeBSD. **FreeBSD support is not yet tested on a real FreeBSD h
 ## Once per server (as the ircd user, never root)
 
 Needs: bash, python3 >= 3.8, ssh-keygen, the usual cnircd build tools, and libhyperscan with its headers for the
-spam filter. `allowed_signers` in this directory holds the public release keys.
+spam filter. `meson install` has already put everything in `<node>/update/` (the agent, its scripts, `allowed_signers`
+with the public release keys, empty `spool/ releases/ src/ local-modules/`).
+
+1. The module is loaded by the standard (`standard/common.conf` has `loadmodule "extensions/cn_update";`).
+2. The people who may upgrade get `privset = "netadmin";` in their operator{} / saslop{} block (it is `admin` plus
+   `oper:update`, defined in the standard, so it exists on every server).
+3. Dry run, read it, then add `--apply`:
+
+       ~/cnircd/update/install-node.sh --ircd-dir ~/cnircd --seq 1 --restart systemd:cnircd-leaf
+
+   `--restart` is `systemd:UNIT` (needs a sudoers line for that one command, the installer prints it),
+   `userunit:UNIT`, `cron`, or `pm2:NAME`. It writes `agent.conf` and the cron line of the agent; that is all.
+4. Nothing else is needed: a server with `update/spool` finds its spool by itself and the coordinator is the one
+   the program was built for (`-Dupdate_coordinator`, default `Hub.EU.ChatNet.Gg`). Only the coordinator itself
+   has an `update.conf`, next to its `ircd.conf`, with the list of servers (`expect`, `first`, `skip`).
 
 The first release with this module (1.5.0) is installed by hand; the command upgrades to the releases after it.
 
-1. Load the module (`loadmodule "extensions/cn_update";`, already in `chatnet-common.conf`).
-2. The people who may upgrade get `privset = "netadmin";` in their operator{} / saslop{} block (it is `admin` plus
-   `oper:update`, defined in `chatnet-common.conf`, so it exists on every server).
-3. Dry run, read it, then add `--apply`:
-
-       ./install-node.sh --ircd-dir ~/ircd --coordinator hub.example.net --signers allowed_signers --seq 1 \
-                         --restart systemd:cnircd-leaf
-
-   `--restart` is `systemd:UNIT` (needs a sudoers line for that one command, the installer prints it),
-   `userunit:UNIT`, `cron`, or `pm2:NAME`.
-4. `REHASH` is enough to read `update.conf`.
-
 ## Where things are
 
-Two folders per server, and both say what they are:
+One folder holds everything the update needs, inside the server's own:
 
-    ~/ircd/              the live server: etc/, etc-live/, logs/, var/, and bin -> the release it runs
-    ~/cn-update/         everything the update needs
-        cn-update-agent, node-*.sh, allowed_signers, agent.conf, spool/   the agent and its state
-        releases/<commit>/    each built version (bin/, modules/, help/); `ircd/bin` points into one of them
+    ~/cnircd/
+      bin/ etc/ modules/ help/ logs/ var/    the server; bin/ is a link into the release it runs (after the first upgrade)
+      update/                                everything the update needs; nothing in it is edited by hand
+        cn-update-agent, node-*.sh, allowed_signers, agent.conf   the agent and its scripts
+        spool/                the agent's state
+        releases/<commit>/    each built version (bin/, modules/, help/, etc/standard/); `bin` points into one of them
         src/<commit>/         the source it was built from
         local-modules/        your own modules, rebuilt with every release (next section)
 
-`install-node.sh` creates this layout. A server installed earlier keeps working as it is (`<ircd_dir>-rel/` and
-`~/cnircd-build/`): `REL_DIR`, `SRC_DIR` and `LOCAL_MODULES_DIR` in `agent.conf` choose the folders, and without them
-the old names apply.
+The standard configuration is inside every release (`releases/<commit>/etc/standard/`), so switching to a new version
+switches the standard too; the server's own `etc/ircd.conf` is never rewritten.
+
+A server installed the old way keeps working and keeps upgrading, whatever it is called: the agent reads `REL_DIR`,
+`SRC_DIR` and `LOCAL_MODULES_DIR` from `agent.conf` (without them the old names `<ircd_dir>-rel/`, `~/cnircd-build/` and
+`~/cn-update/local-modules` apply), and a conf that still `.include`s its own copies of `chatnet-*.conf` is handled by
+copying the new ones. `migrate-layout.sh` moves such a server to the layout above, without restarting it.
 
 ## Local modules (a game bot, a private extension)
 
 A module that is not in cnircd must be rebuilt against every new release, or the new build lacks it and the upgrade
-stops ("MISSING module"). Put it in `~/cn-update/local-modules/<name>/` with a `meson.build` of its own:
+stops ("MISSING module"). Put it in `~/cnircd/update/local-modules/<name>/` with a `meson.build` of its own:
 
     shared_module('m_mymodule', 'm_mymodule.c',
       name_prefix: '', name_suffix: 'so',
