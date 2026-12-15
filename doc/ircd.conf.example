@@ -103,9 +103,11 @@ operator "Astro" {
 	privset = "admin";
 };
 
-/* An operator of your own, on your server only. Choose your own password (tools: mkpasswd). */
+/* An operator of your own, on your server only. Choose your own password (bin/solanum-mkpasswd makes the hash for
+ * flags = encrypted). "local" is the standard's privilege set for the operators of one server. */
 operator "<<-- your oper name -->>" {
 	user = "*@*";
 	password = "<<-- choose a password -->>";
 	flags = ~encrypted;
+	privset = "local";
 };
