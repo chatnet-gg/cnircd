@@ -44,7 +44,8 @@ switches the standard too; the server's own `etc/ircd.conf` is never rewritten.
 A server installed the old way keeps working and keeps upgrading, whatever it is called: the agent reads `REL_DIR`,
 `SRC_DIR` and `LOCAL_MODULES_DIR` from `agent.conf` (without them the old names `<ircd_dir>-rel/`, `~/cnircd-build/` and
 `~/cn-update/local-modules` apply), and a conf that still `.include`s its own copies of `chatnet-*.conf` is handled by
-copying the new ones. `migrate-layout.sh` moves such a server to the layout above, without restarting it.
+copying the new ones. `migrate-layout.sh` gathers such a server's built versions and sources next to its agent (`releases/`
+and `src/` instead of `<ircd_dir>-rel/` and `~/cnircd-build/`), leaving links at the old names, without restarting it.
 
 ## Local modules (a game bot, a private extension)
 

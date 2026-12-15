@@ -76,4 +76,4 @@ it already; one command configures it:
     ~/cnircd/update/install-node.sh --ircd-dir ~/cnircd --seq <number the admin gives you> --restart cron --apply
 
 Until an operator types `UPDATE ON` nothing is upgraded. An older server whose files are not laid out this way
-(`etc-live`, `~/cn-update`) keeps working and keeps upgrading; `update/migrate-layout.sh` moves it to this layout.
+(`etc-live`, `~/cn-update`) keeps working and keeps upgrading, unchanged.
