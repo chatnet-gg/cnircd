@@ -103,3 +103,10 @@ if have_hyperscan
     install_dir: moduledir / 'extensions'
   )
 endif
+
+# Modules that are not part of cnircd (a game bot, a private extension) but must be rebuilt with every release:
+# node-build.sh copies them from ~/cn-update/local-modules/<name>/ into extensions/local/<name>/ (each with its own
+# meson.build) and writes extensions/local/meson.build. They are then compiled and installed by the normal build.
+if import('fs').exists('local/meson.build')
+  subdir('local')
+endif

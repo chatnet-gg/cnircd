@@ -61,12 +61,15 @@ allowed_signers=$BASE/allowed_signers
 scripts_dir=$BASE
 heartbeat=$BASE/spool/heartbeat
 jobs=$JOBS
+REL_DIR=$BASE/releases
+SRC_DIR=$BASE/src
+LOCAL_MODULES_DIR=$BASE/local-modules
 $extra"
 update_conf="spool $BASE/spool
 coordinator $COORD"
 cron_line="* * * * * PATH=$PATH python3 $BASE/cn-update-agent $BASE/agent.conf serve >>$BASE/agent.log 2>&1 # cn-update-agent"
 
-echo "== files in $BASE: cn-update-agent node-*.sh allowed_signers agent.conf"
+echo "== everything the update needs lives in $BASE: the agent and its scripts, releases/ (built versions), src/ (their sources), local-modules/ (see README), spool/"
 echo "== agent.conf:"; echo "$agent_conf" | sed 's/^/   /'
 echo "== $CONFDIR/update.conf$([ -f "$CONFDIR/update.conf" ] && echo ' (exists: kept)'):"; echo "$update_conf" | sed 's/^/   /'
 echo "== crontab line:"; echo "   $cron_line"
@@ -74,7 +77,7 @@ echo "== the ircd must load extensions/cn_update, and opers who upgrade need the
 [ $APPLY = 1 ] || { echo "== DRY RUN: nothing changed. Add --apply."; exit 0; }
 
 umask 077
-mkdir -p "$BASE/spool"
+mkdir -p "$BASE/spool" "$BASE/releases" "$BASE/src" "$BASE/local-modules"
 cp "$HERE/cn-update-agent" "$HERE"/node-*.sh "$BASE/"; chmod 700 "$BASE/cn-update-agent" "$BASE"/node-*.sh
 cp "$SIGNERS" "$BASE/allowed_signers"
 echo "$agent_conf" > "$BASE/agent.conf"

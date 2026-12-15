@@ -30,7 +30,8 @@ FIELDS = {
 }
 CONF_KEYS = {"base_url", "ircd_dir", "state_dir", "allowed_signers", "scripts_dir", "heartbeat",
              "heartbeat_timeout", "jobs", "allow_file_url", "enabled"}
-NODE_ENV = ("CONF", "MODE", "UNIT", "USER_UNIT", "NO_STD", "RESTART_CMD", "PID_CMD", "XDG_RUNTIME_DIR")
+NODE_ENV = ("CONF", "MODE", "UNIT", "USER_UNIT", "NO_STD", "RESTART_CMD", "PID_CMD", "XDG_RUNTIME_DIR",
+            "REL_DIR", "SRC_DIR", "LOCAL_MODULES_DIR")
 # seconds a request may wait before it is dropped. A "go" nobody picked up in time must never restart anything later;
 # a "prepare" restarts nothing and may have to queue behind the build of an earlier run.
 MAX_AGE = {"apply": 60, "prepare": 3600}
@@ -110,6 +111,11 @@ def read_manifest(conf, directory, version):
     return fields
 
 
+def rel_dir(conf):
+    """Where the built releases live: REL_DIR, else <ircd_dir>-rel (nodes installed before the single-folder layout)."""
+    return conf.get("REL_DIR") or conf["ircd_dir"] + "-rel"
+
+
 def tarball_path(directory, fields):
     return os.path.join(directory, f"cnircd-{fields['commit']}.tar.gz")
 
@@ -136,7 +142,7 @@ def script(conf, log, name, *args):
 def is_current(conf, fields):
     """This very release is already the installed one (a run resumed after a failure elsewhere)."""
     live = os.path.realpath(os.path.join(conf["ircd_dir"], "bin"))
-    mine = os.path.realpath(os.path.join(conf["ircd_dir"] + "-rel", fields["commit"], "bin"))
+    mine = os.path.realpath(os.path.join(rel_dir(conf), fields["commit"], "bin"))
     if int(fields["seq"]) != installed_seq(conf):
         return False
     if live != mine:
@@ -159,7 +165,7 @@ def prepare(conf, version, log):
     check_tarball(tarball, fields)
     with open(tarball + ".sha256", "w") as f:
         f.write(f"{fields['sha256']}  {os.path.basename(tarball)}\n")
-    built = os.path.join(conf["ircd_dir"] + "-rel", fields["commit"])
+    built = os.path.join(rel_dir(conf), fields["commit"])
     marker = os.path.join(conf["state_dir"], f"built-{fields['commit']}")
     if not (os.path.isdir(built) and os.path.exists(marker)):
         shutil.rmtree(built, ignore_errors=True)  # leftover of an interrupted build, never the live one
@@ -197,7 +203,7 @@ def apply(conf, version, log):
         raise Refused("upgrade failed")
     # node-upgrade.sh exits 0 also when it had to roll back by itself: check which binary is in place.
     live = os.path.realpath(os.path.join(conf["ircd_dir"], "bin"))
-    if live != os.path.realpath(os.path.join(conf["ircd_dir"] + "-rel", fields["commit"], "bin")):
+    if live != os.path.realpath(os.path.join(rel_dir(conf), fields["commit"], "bin")):
         raise Refused("new ircd did not start: rolled back")
     deadline = started + int(conf["heartbeat_timeout"])
     while time.time() < deadline:

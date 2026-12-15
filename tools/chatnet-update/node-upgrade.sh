@@ -7,7 +7,7 @@ set -eu
 DIR=${1:?ircd_dir}; COMMIT=${2:?commit}; ACT=${3:?--dry-run or --yes}
 case "$ACT" in --dry-run|--yes) ;; *) echo "use --dry-run or --yes"; exit 2;; esac
 CONF=${CONF:-$DIR/etc-live/ircd.conf}; CONFDIR=$(dirname "$CONF")
-PREFIX="${DIR}-rel/$COMMIT"; NEWBIN="$PREFIX/bin/solanum"
+PREFIX="${REL_DIR:-${DIR}-rel}/$COMMIT"; NEWBIN="$PREFIX/bin/solanum"
 HERE=$(cd "$(dirname "$0")" && pwd); TS=$(date +%Y%m%d_%H%M%S); BK="$HOME/backups/upgrade-$COMMIT-$TS"
 STATE="$HOME/backups/upgrade-state-$(basename "$DIR")"; . "$HERE/node-lib.sh"
 stop() { echo "STOP: $*"; exit 1; }
