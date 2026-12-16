@@ -1,5 +1,21 @@
 # News
 
+## cnircd (unreleased)
+
+- **The ChatNet standard configuration ships with the program.** It is installed in `standard/` and a server's `ircd.conf`
+  pulls it in with one line (`.include "standard/leaf.conf"`, `hub.conf` or `leaf-webirc.conf`); a new version brings the new
+  standard by itself. Servers that include their own copies of `chatnet-*.conf` keep working.
+- **`ninja install` sets up a whole server**: the program, its modules, the standard, an example `ircd.conf`, and the network
+  upgrade agent in `update/` with its empty working folders. `doc/ircd.conf.example` is now the short ChatNet node file.
+- A relative `.include` is also looked for next to the configuration file that was loaded.
+- `cn_clone_except` creates its `exempt-cw.conf` when it is missing; `cn_update` needs no `update.conf` on a server that has
+  `update/spool` (the coordinator is the build option `-Dupdate_coordinator`).
+- Modules of your own go in `update/local-modules/<name>/` (with a `meson.build`) and are built with every release.
+- The upgrade scripts cope with `REL_DIR`, `SRC_DIR` and `LOCAL_MODULES_DIR` in `agent.conf`; `migrate-layout.sh` gathers an older
+  server's built versions and sources next to its agent.
+- Repository: `doc/chatnet/` has the ChatNet documentation (what changes in Solanum, setting up a server, following Solanum);
+  `README.chatnet.md`, `docs/`, `etc/chatnet-*.conf` and the root `sync-upstream.sh` are gone.
+
 This is solanum 1.0-dev.
 See LICENSE for licensing details (GPL v2).
 

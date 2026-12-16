@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile the release ON THIS NODE, next to the live ircd (never over it). Changes NOTHING that is running.
 # Run as the ircd user of the node.   Usage: node-build.sh <ircd_dir> <tarball>
-#   ircd_dir : the live install, e.g. /home/debian/ircd   (the new tree goes to <ircd_dir>-rel/<commit>)
+#   ircd_dir : the live install, e.g. /home/debian/ircd   (the new tree goes to $REL_DIR/<commit>, default <ircd_dir>-rel/<commit>)
 #   tarball  : cnircd-<commit>.tar.gz made by make-source.sh (the .sha256 file must be next to it)
 set -eu
 DIR=${1:?usage: node-build.sh <ircd_dir> <tarball>}
@@ -11,8 +11,8 @@ TB=${2:?usage: node-build.sh <ircd_dir> <tarball>}
 echo "== 1. checksum of the tarball"
 (cd "$(dirname "$TB")" && sha256sum -c "$(basename "$TB").sha256") || { echo "STOP: checksum mismatch"; exit 1; }
 COMMIT=$(basename "$TB" .tar.gz); COMMIT=${COMMIT#cnircd-}
-PREFIX="${DIR}-rel/$COMMIT"
-SRC="$HOME/cnircd-build/$COMMIT"
+PREFIX="${REL_DIR:-${DIR}-rel}/$COMMIT"
+SRC="${SRC_DIR:-$HOME/cnircd-build}/$COMMIT"
 
 echo "== 2. build tools"
 for t in gcc meson ninja pkg-config; do command -v "$t" >/dev/null || { echo "STOP: missing $t"; exit 1; }; done
@@ -32,8 +32,19 @@ echo "== 3. compile into $PREFIX (nice 10, nothing live is touched)"
 rm -rf "$SRC"; mkdir -p "$SRC"
 tar xzf "$TB" -C "$SRC" --strip-components=1
 cd "$SRC"
+# local modules (not in the tarball): ~/cn-update/local-modules/<name>/ with its own meson.build, built with the release
+LM=${LOCAL_MODULES_DIR:-$HOME/cn-update/local-modules}
+if [ -d "$LM" ] && [ -n "$(ls -A "$LM" 2>/dev/null)" ]; then
+  echo "== 3a. local modules built together with this release"
+  mkdir -p extensions/local; : > extensions/local/meson.build
+  for d in "$LM"/*/; do
+    n=$(basename "$d")
+    [ -f "$d/meson.build" ] || { echo "STOP: $d has no meson.build"; exit 1; }
+    cp -R "$d" "extensions/local/$n"; echo "subdir('$n')" >> extensions/local/meson.build; echo "   $n"
+  done
+fi
 # the ChatNet standard loads the spam filter: without libhyperscan the build must fail, not lose the module
-HS=; if [ "${NO_STD:-0}" != 1 ] && grep -q '^loadmodule "extensions/filter"' etc/chatnet-common.conf; then HS=-Dhyperscan=enabled; fi
+HS=; if [ "${NO_STD:-0}" != 1 ] && grep -q '^loadmodule "extensions/filter"' standard/common.conf; then HS=-Dhyperscan=enabled; fi
 nice -n 10 meson setup build --prefix="$PREFIX" --optimization 2 -Dopenssl=enabled $HS > "$SRC/meson-setup.log" 2>&1 || { tail -20 "$SRC/meson-setup.log"; echo "STOP: meson setup failed"; exit 1; }
 nice -n 10 ninja -j"${JOBS:-2}" -C build > "$SRC/ninja.log" 2>&1 || { tail -30 "$SRC/ninja.log"; echo "STOP: build failed"; exit 1; }
 meson install -C build > "$SRC/install.log" 2>&1 || { tail -20 "$SRC/install.log"; echo "STOP: install failed"; exit 1; }
@@ -48,7 +59,9 @@ fi
 
 echo "== 3c. the ChatNet standard (modules/privsets per role) and the audit tool travel with the build"
 mkdir -p "$PREFIX/chatnet"
-cp "$SRC"/etc/chatnet-*.conf "$SRC/tools/chatnet-audit.py" "$PREFIX/chatnet/"
+cp "$SRC/tools/chatnet-audit.py" "$PREFIX/chatnet/"
+# nodes not yet on the standard that ships inside the program still keep their own copies: hand them the new ones
+for s in common clients webirc swhois; do cp "$SRC/standard/$s.conf" "$PREFIX/chatnet/chatnet-$s.conf"; done
 ls "$PREFIX/chatnet" | sed 's/^/   /'
 
 echo "== 4. what we got"

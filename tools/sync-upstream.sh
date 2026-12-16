@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebase ChatNet's patches (see README.chatnet.md) onto the latest
+# Rebase ChatNet's patches (see doc/chatnet/upstream-sync.md) onto the latest
 # upstream Solanum. Run from the repo root. Stops for you to resolve
 # by hand if a patch no longer applies cleanly -- it will not force
 # anything or lose your local changes.

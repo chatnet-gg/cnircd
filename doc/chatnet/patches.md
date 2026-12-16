@@ -1,19 +1,10 @@
-# cnircd -- ChatNet's Solanum fork
+# What cnircd changes in Solanum
 
-This is [Solanum](https://github.com/solanum-ircd/solanum), forked at
-commit `48db98ab2b4191ba75047a74c79a353e4f82bf5a`, with the patches
-[ChatNet](https://chatnet.gg/) runs in production applied on top. If
-you're linking a leaf into ChatNet, build this instead of vanilla
-Solanum -- it saves you from re-discovering the same build/runtime
-issues we already hit.
+cnircd is the ircd of [ChatNet](https://chatnet.gg/), built on [Solanum](https://github.com/solanum-ircd/solanum)
+(forked at commit `48db98ab2b4191ba75047a74c79a353e4f82bf5a`) and, through it, ircd-ratbox. This page is the index
+of what differs from Solanum. Each change is its own commit with a full explanation: `git log` has the details.
 
-Linking is by application: staff review every request
-([chatnet.gg/routing](https://chatnet.gg/routing.html)) and give you
-your SID and link password once it's approved. This repo is just the
-ircd and a leaf config template (`etc/ircd.conf.sample`) -- having the
-code doesn't link you to anything, the hub has to accept you first.
-
-## Patches on top of upstream, in commit order
+## Changes to Solanum's own code
 
 1. **Drop `arc4random_stir()` calls** -- glibc >= 2.36 dropped this
    legacy BSD reseed call; `librb`'s no-TLS PRNG backend still called
@@ -66,26 +57,7 @@ code doesn't link you to anything, the hub has to accept you first.
   fresh tree no longer fails with `datecode.h: No such file or
   directory`.
 
-## The sample config
-
-`etc/ircd.conf.sample` is the leaf template (copy `etc/exempt-cw.conf.sample` to `exempt-cw.conf` next to it
-first: the template `.include`s that file). Fill in the `<<-- ... -->>`
-placeholders (server name, SID, link password, hub address, the routing
-O-line hashes you're given) and it loads as is. It already carries the
-things that have to match the rest of the network:
-
-- **All eight privsets** -- `admin`, `global`, `local`, `abuse-bot`,
-  `cerberus`, `cncheck`, `realhostbot`, `bopm`. A server propagates an
-  oper's privset *name*, so every server has to define all of them the
-  same way; a missing one shows up as an oper with no privileges and
-  "unknown privset" in the log.
-- **Service aliases** -- the nick service is `DogTag`; `/NickServ` and
-  `/NS` are aliases for it, and `identify_service` points at it.
-- The `service{}` blocks for the network's services, the `+x` cloak
-  and STS modules, and the same channel/general settings as the rest
-  of the network.
-
-## Extensions bundled in `extensions/`
+## Extensions that are ours
 
 Not part of upstream, loaded by the bundled config:
 
@@ -104,48 +76,3 @@ not shown, to avoid a flood).
 
 Each patch is its own commit with a full explanation in the commit
 message -- `git log` for the details, this file is just the index.
-
-## Building
-
-Step by step for a new ChatNet server: see `docs/LEAF-SETUP.md`. If you're containerizing
-it, watch Docker's default `nofile` ulimit: it's often high enough
-that Solanum's fd-indexed table sizing tries to allocate a huge amount
-of memory and segfaults at startup. Cap it explicitly (ChatNet uses
-`65536`).
-
-## Staying in sync with upstream
-
-Run `./sync-upstream.sh` to rebase these patches onto the latest
-upstream Solanum -- it stops for you to resolve by hand if a patch no
-longer applies cleanly. A GitHub Action can also run this on a
-schedule and open a PR automatically; see the repo settings if one
-isn't already configured.
-
-Note that a patch can become obsolete rather than conflict -- e.g. the
-original "real build date" patch here was dropped entirely once
-upstream shipped its own proper fix for the same `__DATE__` placeholder
-issue (see commit history around 2026-08-20's sync). Always check
-*why* a patch no longer applies, not just whether it does.
-
-## ChatNet Development
-
-- **sh** (abcx@chatnet.gg) -- maintainer
-
-Thanks to the ChatNet staff for testing these patches on real linked
-leaves before they landed here:
-
-- **w0od** (w0od@chatnet.gg)
-- **TGS** (tgs@chatnet.gg)
-- **Astro** (astro@chatnet.gg)
-- **bitmaster** (bitmaster@chatnet.gg)
-
-## One configuration standard for every server
-
-`etc/chatnet-common.conf`, `etc/chatnet-clients.conf` and `etc/chatnet-webirc.conf` hold what must be identical on
-every ChatNet server: the module list per role and the privilege sets. Put them next to `ircd.conf`, `.include` them
-once before the `auth{}` and `operator{}` blocks, and keep only what is local to the server (name, SID, ports,
-certificates, `connect{}`, `operator{}`, classes, `auth{}`) in its own `ircd.conf`.
-
-`tools/chatnet-audit.py <ircd.conf> <hub|leaf|leaf-webirc>` compares a server's configuration with the standard and
-prints only the differences (missing modules, privilege sets that differ, peers without an `exempt{}`, the
-`exempt-cw.conf` include). It is read-only.

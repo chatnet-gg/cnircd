@@ -30,10 +30,11 @@
  * again. Any failure or timeout stops the run: nobody gets a GO that did not come from a live coordinator.
  *
  * Oper command (privilege oper:update): UPDATE ON [hours] [server] | OFF [server] | STATUS [server]   (on any server)
- *                                       UPDATE START <x.y.z> | ABORT                         (on the coordinator)
+ *                                       UPDATE START <x.y.z> | ABORT                         (on any server: the coordinator is asked)
  *
  *   coordinator -> servers   ENCAP <mask> CNUPDATE PREPARE|GO|ASK <version> <run>
  *   server -> coordinator    ENCAP <coordinator> CNUPDATE STATE <version> <run> <state> [:reason]
+ *   oper   -> coordinator    ENCAP <coordinator> CNUPDATE START <version> - | ABORT - -   (from a server update.conf lists)
  *   oper   -> servers        ENCAP <mask> CNUPDATE SWITCH <hours, 0 = off> -
  *   oper   -> servers        ENCAP <mask> CNUPDATE STATUS - -     (every match answers the oper with a notice)
  */
@@ -342,6 +343,7 @@ static void
 load_conf(void)
 {
 	char path[PATH_MAX], line[PATH_MAX + 32], *key, *value, *save;
+	struct stat st;
 	FILE *f;
 
 	cfg_spool[0] = cfg_coord[0] = cfg_first[0] = '\0';
@@ -352,6 +354,16 @@ load_conf(void)
 	cfg_final_delay = 60;
 	cfg_remote_on = true;
 	cfg_always_on = false;
+
+	/* A node laid out the standard way (<node>/etc/ircd.conf, <node>/update/) needs no update.conf: the spool is
+	 * <node>/update/spool and the coordinator is the one the program was built for. update.conf, when there,
+	 * overrides both (the coordinator itself needs it for the list of nodes). */
+	confpath(NULL, "../update/spool", path, sizeof path);
+	if (stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+	{
+		rb_strlcpy(cfg_spool, path, sizeof cfg_spool);
+		rb_strlcpy(cfg_coord, CN_UPDATE_COORDINATOR, sizeof cfg_coord);
+	}
 
 	confpath(NULL, CNU_CONF, path, sizeof path);
 	if ((f = fopen(path, "r")) == NULL)
@@ -781,6 +793,32 @@ start_run(struct Client *source_p, const char *version)
 			request("prepare", run_version, run_id);
 }
 
+static void
+abort_run(struct Client *source_p)
+{
+	if (phase == PH_PREPARE || phase == PH_ROLL)
+	{
+		cnu_note("%s asked to abort: no more servers will be touched", source_p->name);
+		finish(PH_ABORTED, NULL);
+	}
+	else
+		sendto_one_notice(source_p, ":UPDATE: nothing is running");
+}
+
+/* a server of the network as update.conf knows it (expect or skip): the opers of any other server cannot start a run */
+static bool
+known_server(struct Client *server_p)
+{
+	int i;
+
+	if (server_p == NULL)
+		return false;
+	for (i = 0; i < cfg_nexpect; i++)
+		if (!irccmp(cfg_expect[i], server_p->name))
+			return true;
+	return is_skipped(server_p);
+}
+
 /* the agent's cron job reopens serve.lock every minute, so its age says whether the agent is alive on this node */
 static void
 agent_seen_note(char *buf, size_t len)
@@ -901,21 +939,34 @@ mo_update(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sourc
 	}
 	if (!am_coordinator())
 	{
-		sendto_one_notice(source_p, ":UPDATE: run it on %s", cfg_coord);
+		/* START and ABORT can be given on any server: the coordinator is asked, and it answers the oper itself */
+		bool start = !irccmp(parv[1], "START") && parc > 2, abort = !irccmp(parv[1], "ABORT");
+
+		if (!start && !abort)
+		{
+			sendto_one_notice(source_p, ":Syntax: UPDATE ON [hours] [server] | OFF [server] | STATUS [server] | START <x.y.z> | ABORT");
+			return;
+		}
+		if (start && !valid_version(parv[2]))
+		{
+			sendto_one_notice(source_p, ":UPDATE: that is not a version number (x.y.z)");
+			return;
+		}
+		if (find_server(NULL, cfg_coord) == NULL)
+		{
+			sendto_one_notice(source_p, ":UPDATE: %s is not linked, nothing was sent", cfg_coord);
+			return;
+		}
+		sendto_match_servs(source_p, cfg_coord, CAP_ENCAP, NOCAPS, "ENCAP %s CNUPDATE %s %s -", cfg_coord,
+				   start ? "START" : "ABORT", start ? parv[2] : "-");
+		sendto_one_notice(source_p, ":UPDATE: asked %s to %s, its answer follows", cfg_coord,
+				  start ? "start the run" : "abort the run");
 		return;
 	}
 	if (!irccmp(parv[1], "START") && parc > 2)
 		start_run(source_p, parv[2]);
 	else if (!irccmp(parv[1], "ABORT"))
-	{
-		if (phase == PH_PREPARE || phase == PH_ROLL)
-		{
-			cnu_note("%s asked to abort: no more servers will be touched", source_p->name);
-			finish(PH_ABORTED, NULL);
-		}
-		else
-			sendto_one_notice(source_p, ":UPDATE: nothing is running");
-	}
+		abort_run(source_p);
 	else
 		sendto_one_notice(source_p, ":Syntax: UPDATE ON [hours] [server] | OFF [server] | STATUS [server] | START <x.y.z> | ABORT");
 }
@@ -950,6 +1001,27 @@ me_cnupdate(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *sou
 			return;
 		}
 		set_switch(source_p, atoi(version));
+		return;
+	}
+
+	if (!strcmp(sub, "START") || !strcmp(sub, "ABORT"))
+	{
+		/* an oper on another server asks the coordinator; the privilege is checked here, and the server must be one
+		 * that update.conf lists. Anything else is dropped without an answer. */
+		if (!am_coordinator() || !IsPerson(source_p) || !IsOper(source_p) || !HasPrivilege(source_p, "oper:update"))
+			return;
+		if (!known_server(source_p->servptr))
+		{
+			cnu_note("%s asked for %s from %s, which update.conf does not list: ignored", source_p->name, sub,
+				 source_p->servptr != NULL ? source_p->servptr->name : "?");
+			return;
+		}
+		if (cfg_coord[0] == '\0')
+			return;
+		if (!strcmp(sub, "START"))
+			start_run(source_p, version);
+		else
+			abort_run(source_p);
 		return;
 	}
 

@@ -191,6 +191,18 @@ void cinclude(void)
 
     tmp_fbfile_in = fopen(c, "r");
 
+    if (tmp_fbfile_in == NULL && c[0] != '/' && ConfigFileEntry.configfile != NULL &&
+        strrchr(ConfigFileEntry.configfile, '/') != NULL)
+    {
+      /* a relative include is looked for next to the configuration file that was loaded (so an ircd.conf and its
+       * exempt-cw.conf can sit in one folder whatever the directory the server was started from) */
+      char fnamebuf[BUFSIZE];
+      const char *cf = ConfigFileEntry.configfile;
+
+      snprintf(fnamebuf, sizeof(fnamebuf), "%.*s/%s", (int)(strrchr(cf, '/') - cf), cf, c);
+      tmp_fbfile_in = fopen(fnamebuf, "r");
+    }
+
     if (tmp_fbfile_in == NULL)
     {
       /* if its not found in PREFIX, look in IRCD_PATH_ETC */

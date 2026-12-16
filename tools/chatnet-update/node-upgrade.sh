@@ -7,7 +7,7 @@ set -eu
 DIR=${1:?ircd_dir}; COMMIT=${2:?commit}; ACT=${3:?--dry-run or --yes}
 case "$ACT" in --dry-run|--yes) ;; *) echo "use --dry-run or --yes"; exit 2;; esac
 CONF=${CONF:-$DIR/etc-live/ircd.conf}; CONFDIR=$(dirname "$CONF")
-PREFIX="${DIR}-rel/$COMMIT"; NEWBIN="$PREFIX/bin/solanum"
+PREFIX="${REL_DIR:-${DIR}-rel}/$COMMIT"; NEWBIN="$PREFIX/bin/solanum"
 HERE=$(cd "$(dirname "$0")" && pwd); TS=$(date +%Y%m%d_%H%M%S); BK="$HOME/backups/upgrade-$COMMIT-$TS"
 STATE="$HOME/backups/upgrade-state-$(basename "$DIR")"; . "$HERE/node-lib.sh"
 stop() { echo "STOP: $*"; exit 1; }
@@ -23,7 +23,13 @@ while read -r m; do [ -f "$PREFIX/modules/$m" ] || { echo "MISSING module $m"; m
 STDF=""
 if [ "${NO_STD:-0}" != 1 ]; then
   STDF=$(grep -E '^[[:space:]]*\.include' "$CONF" | grep -oE 'chatnet-[a-z]+\.conf' | sort -u)
-  echo "$STDF" | grep -qx chatnet-common.conf || stop "$CONF does not include chatnet-common.conf"
+  # the standard that ships inside the program (.include "standard/leaf.conf") comes with the new version: nothing to copy
+  if grep -qE '^[[:space:]]*\.include[[:space:]]+"standard/(hub|leaf|leaf-webirc)\.conf"' "$CONF"; then STDF=
+  else echo "$STDF" | grep -qx chatnet-common.conf || stop "$CONF includes neither standard/<role>.conf nor chatnet-common.conf"; fi
+  # a chatnet-*.conf this release does not carry is the node's own: it is left as it is, never a reason to stop
+  keep=""; for f in $STDF; do
+    if [ -f "$PREFIX/chatnet/$f" ]; then keep="$keep $f"; else echo "== $f is not part of this release: left as it is"; fi
+  done; STDF=$(echo $keep)
 fi
 CAND=$(mktemp -d /tmp/cnrollout-cand.XXXXXX); trap 'rm -rf "$CAND"' EXIT
 cp "$CONF" "$CAND/ircd.conf"

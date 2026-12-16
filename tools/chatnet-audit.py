@@ -4,12 +4,14 @@ chatnet-audit.py -- compare a server's ircd.conf with the ChatNet standard and p
 
     chatnet-audit.py <ircd.conf> <role> [--std DIR]
 
-    role: hub          a hidden hub (no users):          chatnet-common.conf
-          leaf         a server that serves users:       + chatnet-clients.conf
-          leaf-webirc  a server with a web gateway:      + chatnet-webirc.conf
+    role: hub          a hidden hub (no users):          standard/common.conf
+          leaf         a server that serves users:       + standard/clients.conf
+          leaf-webirc  a server with a web gateway:      + standard/webirc.conf
 
-The standard lives in etc/chatnet-*.conf of this repository (--std defaults to ../etc next to this script). The
-configuration that is checked is the file plus everything it .include's. Read-only. Exit status = number of DIFF lines.
+The standard lives in standard/ of this repository and of every installation (--std defaults to ../standard next to
+this script). The configuration that is checked is the file plus everything it .include's; an include such as
+"standard/leaf.conf" is looked up next to the file first and then next to the standard. Read-only. Exit status =
+number of DIFF lines.
 """
 import ipaddress
 import os
@@ -17,14 +19,17 @@ import re
 import sys
 
 ROLES = {
-    "hub": ["chatnet-common.conf"],
-    "leaf": ["chatnet-common.conf", "chatnet-clients.conf"],
-    "leaf-webirc": ["chatnet-common.conf", "chatnet-clients.conf", "chatnet-webirc.conf"],
+    "hub": ["common.conf"],
+    "leaf": ["common.conf", "clients.conf"],
+    "leaf-webirc": ["common.conf", "clients.conf", "webirc.conf"],
 }
 
 
 def strip_comments(s):
     return re.sub(r"/\*.*?\*/", "", s, flags=re.S)
+
+
+ETC_FALLBACK = None  # etc/ of the standard: where ".include "standard/..."" is found when it is not next to the file
 
 
 def load(path, seen=None):
@@ -39,7 +44,10 @@ def load(path, seen=None):
     for m in re.finditer(r'^\s*\.include\s+"([^"]+)"', raw, re.M):
         p = m.group(1)
         if not os.path.isabs(p):
-            p = os.path.join(os.path.dirname(path), p)
+            q = os.path.join(os.path.dirname(path), p)
+            if not os.path.exists(q) and ETC_FALLBACK and os.path.exists(os.path.join(ETC_FALLBACK, p)):
+                q = os.path.join(ETC_FALLBACK, p)
+            p = q
         if os.path.exists(p):
             t, i2, m2 = load(p, seen)
             extra += "\n" + t
@@ -63,13 +71,15 @@ def modules(text):
 
 
 def main():
+    global ETC_FALLBACK
     if len(sys.argv) < 3 or sys.argv[2] not in ROLES:
         print(__doc__)
         return 2
     conf, role = sys.argv[1], sys.argv[2]
-    std_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "etc")
+    std_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "standard")
     if "--std" in sys.argv:
         std_dir = sys.argv[sys.argv.index("--std") + 1]
+    ETC_FALLBACK = os.path.dirname(os.path.abspath(std_dir))
 
     text, includes, missing_inc = load(conf)
     std_text = ""
@@ -141,6 +151,8 @@ def main():
 
     # are the standard files included, or pasted inline (inline copies drift)?
     inc_names = {os.path.basename(p) for p in includes}
+    inc_names |= {"chatnet-" + n for n in inc_names}  # nodes not yet moved to the standard inside the program include chatnet-<part>.conf
+    inc_names |= {n[len("chatnet-"):] for n in inc_names if n.startswith("chatnet-")}
     for f in ROLES[role]:
         if f not in inc_names:
             out("WARN", "%s is not .include'd: modules/privsets are written inline here and will drift" % f)

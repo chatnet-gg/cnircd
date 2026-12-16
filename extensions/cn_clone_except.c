@@ -31,6 +31,7 @@
  */
 
 #include "stdinc.h"
+#include <fcntl.h>
 #include "modules.h"
 #include "client.h"
 #include "ircd.h"
@@ -78,9 +79,12 @@ mapi_clist_av1 cwx_clist[] = { &cloneexcept_msgtab, NULL };
 static void cwx_load_state(void);
 static void cwx_free_all(void);
 
+static void cwx_ensure_file(void);
+
 static int
 modinit(void)
 {
+	cwx_ensure_file();
 	cwx_load_state();
 	return 0;
 }
@@ -188,6 +192,19 @@ cwx_path(char *buf, size_t len)
 
 	cwx_confdir(dir, sizeof dir);
 	snprintf(buf, len, "%s/%s", dir, CWX_FILE);
+}
+
+/* The server's ircd.conf .includes this file. The standard loads this module before that line is read, so an empty file
+ * is created here when it is missing: a new server then starts without a manual step. Never touches an existing one. */
+static void
+cwx_ensure_file(void)
+{
+	char path[PATH_MAX];
+	int fd;
+
+	cwx_path(path, sizeof path);
+	if ((fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0640)) >= 0)
+		close(fd);
 }
 
 static bool

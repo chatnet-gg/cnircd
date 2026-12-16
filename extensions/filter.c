@@ -507,7 +507,7 @@ filter_msg_user(void *data_)
 	}
 	if (r & ACT_ALARM) {
 		sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
-			"FILTER: %s!%s@%s [%s]",
+			"SPAM-FILTER: %s!%s@%s [%s]",
 			s->name, s->username, s->host, s->sockhost);
 	}
 	if (r & ACT_KILL) {
@@ -549,7 +549,7 @@ filter_msg_channel(void *data_)
 	}
 	if (r & ACT_ALARM) {
 		sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
-			"FILTER: %s!%s@%s [%s]",
+			"SPAM-FILTER: %s!%s@%s [%s]",
 			s->name, s->username, s->host, s->sockhost);
 	}
 	if (r & ACT_KILL) {
@@ -576,7 +576,7 @@ filter_client_quit(void *data_)
 	}
 	if (r & ACT_ALARM) {
 		sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE,
-			"FILTER: %s!%s@%s [%s]",
+			"SPAM-FILTER: %s!%s@%s [%s]",
 			s->name, s->username, s->host, s->sockhost);
 	}
 	/* No point in doing anything with ACT_KILL */

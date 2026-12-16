@@ -141,6 +141,7 @@ conf_data.set_quoted('MODULE_DIR', moduledir)
 conf_data.set_quoted('PKGLIBEXECDIR', pkglibexecdir)
 conf_data.set_quoted('PKGLOCALSTATEDIR', pkglocalstatedir)
 conf_data.set_quoted('PKGRUNDIR', rundir)
+conf_data.set_quoted('CN_UPDATE_COORDINATOR', get_option('update_coordinator'))
 
 # FHS paths
 if fhs_paths
@@ -259,6 +260,7 @@ subdir('tools')
 subdir('modules')
 subdir('extensions')
 subdir('help')
+subdir('standard')
 subdir('doc')
 
 subdir('tests')

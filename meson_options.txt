@@ -47,3 +47,6 @@ option('custom_version', type: 'string', value: '',
 # Misc
 option('program_prefix', type: 'string', value: '',
   description: 'Prefix for installed programs')
+
+option('update_coordinator', type: 'string', value: 'Hub.EU.ChatNet.Gg',
+  description: 'Server that runs UPDATE for the whole network (cn_update); used when a node has no update.conf')
