@@ -2,7 +2,7 @@
 
 The ircd never runs anything: the module `cn_update` writes a version number into a file, and a local agent downloads
 the release, checks its signature, builds it, checks the config, switches, and goes back if the server does not come
-back. Linux and FreeBSD. **FreeBSD support is not yet tested on a real FreeBSD host.**
+back. Linux and FreeBSD (a real network upgrade has run on a FreeBSD 14.5 server, see [FreeBSD](#freebsd)).
 
 ## Once per server (as the ircd user, never root)
 
@@ -87,6 +87,20 @@ The tarball also carries `etc/chatnet-{common,clients,webirc,swhois}.conf`, copi
 that are not in the repository. The `node-build.sh` and `node-upgrade.sh` that were installed on the servers with 1.5.0
 look for the standard there; without the copies they stop at the build. Once every server has the scripts of this
 version (`install-node.sh` copies them), the block in `make-release.sh` can go.
+
+## FreeBSD
+
+Everything above applies. What is different, and what has been tried on a real FreeBSD 14.5 server:
+
+- `bash` and `python3` come from packages. `sha256sum` is in `/sbin`, which is not on cron's default `PATH`:
+  `install-node.sh` writes the `PATH` of the shell that runs it into the cron line, so run it with `/sbin` in the `PATH`.
+- There is no `/proc` and no `setsid`: the scripts ask `procstat -b` which binary a process runs, and start the server
+  with `nohup` alone.
+- Tried: build of a release (with a local module), `node-upgrade.sh --dry-run` on the real `ircd.conf`, and an upgrade of
+  the whole network that included the FreeBSD server, restarted by a script that stops the server by its pid file and
+  starts it again.
+- Not tried on FreeBSD: `--restart pm2:NAME` through the agent, and the automatic way back (`node-downgrade.sh`) after a
+  server that does not come up.
 
 ## What it protects against, and what it does not
 
