@@ -59,6 +59,7 @@ static void cmd_dns_result(int parc, char **parv);
 static void cmd_notice_client(int parc, char **parv);
 static void cmd_oper_warn(int parc, char **parv);
 static void cmd_stats_results(int parc, char **parv);
+static void cmd_dnsbl_check_result(int parc, char **parv);
 
 rb_helper *authd_helper;
 static char *authd_path;
@@ -76,6 +77,7 @@ static struct authd_cb authd_cmd_tab[256] =
 {
 	['A'] = { cmd_accept_client,	4 },
 	['E'] = { cmd_dns_result,	5 },
+	['K'] = { cmd_dnsbl_check_result, 4 },
 	['N'] = { cmd_notice_client,	3 },
 	['R'] = { cmd_reject_client,	7 },
 	['W'] = { cmd_oper_warn,	3 },
@@ -244,6 +246,31 @@ cmd_oper_warn(int parc, char **parv)
 		ilog(L_MAIN, "authd unknown oper notice type (%s): %s", parv[1], parv[2]);
 		break;
 	}
+}
+
+static void
+cmd_dnsbl_check_result(int parc, char **parv)
+{
+	hook_data_dnsbl_check_result hdata;
+
+	memset(&hdata, 0, sizeof(hdata));
+	hdata.ip = parv[1];
+
+	if(!strcmp(parv[2], "*"))
+	{
+		if(!strcmp(parv[3], "BADIP"))
+			hdata.bad_ip = true;
+		else if(!strcmp(parv[3], "NODNSBL"))
+			hdata.no_dnsbl_configured = true;
+		/* else "DONE": every field already false/NULL, as intended */
+	}
+	else
+	{
+		hdata.dnsbl_name = parv[2];
+		hdata.hit = !strcmp(parv[3], "HIT");
+	}
+
+	call_hook(h_dnsbl_check_result, &hdata);
 }
 
 static void
@@ -670,6 +697,17 @@ del_dnsbl_entry_all(void)
 	dnsbl_stats = NULL;
 
 	rb_helper_write(authd_helper, "O rbl_del_all");
+}
+
+/* Ask authd to check an arbitrary IP against every configured DNSBL right
+ * now, not tied to any connecting client. Replies come back as 'K' lines,
+ * handled by cmd_dnsbl_check_result() below, one hook call per DNSBL plus
+ * a final one with result == NULL to signal "done". See
+ * extensions/cn_opmreport.c's "!all check <ip>". */
+void
+authd_manual_dnsbl_check(const char *ip)
+{
+	rb_helper_write(authd_helper, "K %s", ip);
 }
 
 /* Adjust an authd timeout value */
