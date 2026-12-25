@@ -707,7 +707,8 @@ del_dnsbl_entry_all(void)
 void
 authd_manual_dnsbl_check(const char *ip)
 {
-	rb_helper_write(authd_helper, "K %s", ip);
+	/* a leading colon would be read by authd as the start of the last parameter */
+	rb_helper_write(authd_helper, "K %s%s", *ip == ':' ? "0" : "", ip);
 }
 
 /* Adjust an authd timeout value */
