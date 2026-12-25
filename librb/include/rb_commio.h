@@ -153,6 +153,7 @@ int rb_inet_pton(int af, const char *src, void *dst);
 const char *rb_inet_ntop_sock(struct sockaddr *src, char *dst, unsigned int size);
 int rb_inet_pton_sock(const char *src, struct sockaddr_storage *dst);
 int rb_getmaxconnect(void);
+int rb_getnumfd(void);
 int rb_ignore_errno(int);
 
 /* Generic wrappers */

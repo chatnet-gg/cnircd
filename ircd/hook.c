@@ -78,6 +78,8 @@ int h_message_handler;
 int h_unknown_command;
 int h_parse_end;
 int h_user_welcome;
+int h_dnsbl_reject;
+int h_dnsbl_check_result;
 
 void
 init_hook(void)
@@ -109,6 +111,8 @@ init_hook(void)
 	h_unknown_command = register_hook("unknown_command");
 	h_parse_end = register_hook("parse_end");
 	h_user_welcome = register_hook("user_welcome");
+	h_dnsbl_reject = register_hook("dnsbl_reject");
+	h_dnsbl_check_result = register_hook("dnsbl_check_result");
 }
 
 /* grow_hooktable()
