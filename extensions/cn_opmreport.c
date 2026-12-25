@@ -144,7 +144,7 @@ h_cn_opmreport_dnsbl_check_result(void *vdata)
 			report(chptr, "%s is not a valid IP.",
 				hdata->ip);
 		else if (hdata->no_dnsbl_configured)
-			report(chptr, "No DNSBL is configured on this server.");
+			report(chptr, "No DNSBL on this server covers that address family.");
 		else
 			report(chptr, "%s: check done.",
 				hdata->ip);
