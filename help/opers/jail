@@ -10,7 +10,7 @@ Only PING, PONG, ADMIN and QUIT also work. When the jail
 ends they leave the jail channel and rejoin by hand.
 
 A nick is turned into *@<its real IP>. The list is
-network-wide and is kept in jail.db next to ircd.conf.
+network-wide and is kept in var/jail.db.
 A "%" in front of the mask only jails users who are not
 logged in to services.
 

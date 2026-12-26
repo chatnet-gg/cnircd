@@ -8,7 +8,7 @@
  * PING, PONG, ADMIN and QUIT also work. When the jail ends or is removed they are taken out of the channel and
  * rejoin their channels by hand. Operators, services and kline_exempt clients are never jailed.
  *
- * The list travels as ENCAP * JAIL ADD/DEL, is kept in jail.db next to ircd.conf and is sent to servers that link.
+ * The list travels as ENCAP * JAIL ADD/DEL, is kept in var/jail.db and is sent to servers that link.
  * Each server enforces it on its own users. SHUN (cn_shun) is a different thing and is not changed by this.
  */
 
@@ -342,17 +342,28 @@ cell_sweep(void *unused)
 
 /* ---- the file ---- */
 
+/* The list is state, so it lives with ban.db in var/. */
 static void
 jail_path(char *path, size_t len)
+{
+	const char *db = ircd_paths[IRCD_PATH_BANDB];
+	const char *slash = strrchr(db, '/');
+
+	if (getenv("CN_JAIL_FILE") != NULL)	/* test labs: one list per server sharing one install */
+		rb_strlcpy(path, getenv("CN_JAIL_FILE"), len);
+	else if (slash == NULL)
+		rb_strlcpy(path, CNS_FILE, len);
+	else
+		snprintf(path, len, "%.*s/%s", (int)(slash - db), db, CNS_FILE);
+}
+
+/* Where the list was kept before var/, next to ircd.conf. Only read, when var/ has none yet. */
+static void
+jail_old_path(char *path, size_t len)
 {
 	const char *cf = ConfigFileEntry.configfile;
 	const char *slash = cf != NULL ? strrchr(cf, '/') : NULL;
 
-	if (getenv("CN_JAIL_FILE") != NULL)	/* test labs: one list per server sharing one install */
-	{
-		rb_strlcpy(path, getenv("CN_JAIL_FILE"), len);
-		return;
-	}
 	if (slash == NULL)
 		snprintf(path, len, "%s/%s", ircd_paths[IRCD_PATH_ETC], CNS_FILE);
 	else
@@ -391,11 +402,19 @@ static void
 jail_load(void)
 {
 	char path[PATH_MAX], line[BUFSIZE * 2];
+	bool moved = false;
 	FILE *f;
 
 	jail_path(path, sizeof(path));
 	if ((f = fopen(path, "r")) == NULL)
-		return;
+	{
+		if (errno != ENOENT || getenv("CN_JAIL_FILE") != NULL)
+			return;
+		jail_old_path(path, sizeof(path));
+		if ((f = fopen(path, "r")) == NULL)
+			return;
+		moved = true;
+	}
 	while (fgets(line, sizeof(line), f) != NULL)
 	{
 		char *fld[6], *p = line;
@@ -415,6 +434,11 @@ jail_load(void)
 		jail_put(fld[4], atoi(fld[0]) != 0, (time_t) atol(fld[1]), (time_t) atol(fld[2]), fld[3], fld[5]);
 	}
 	fclose(f);
+	if (moved)
+	{
+		ilog(L_MAIN, "cn_jail: jails read from %s, now kept in var/; the old file can be removed", path);
+		jail_save();
+	}
 }
 
 /* ---- adding and removing ---- */

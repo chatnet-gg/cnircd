@@ -16,7 +16,7 @@
  * our "except ban { type shun }".
  *
  * Duration: 30m, 12h, 7d, 2w, or a plain number of minutes; 0 = until removed; the default is 1 day, the maximum
- * one year. The list is network-wide: it travels as ENCAP * SHUN ADD/DEL, every server keeps it in shun.db next
+ * one year. The list is network-wide: it travels as ENCAP * SHUN ADD/DEL, every server keeps it in var/shun.db
  * to the running ircd.conf, and a server that links gets the list from its peer. Services can use the same
  * ENCAP commands, so a services command can sit on top of this.
  *
@@ -361,17 +361,28 @@ jail_sweep(void *unused)
 
 /* ---- the file ---- */
 
+/* The list is state, so it lives with ban.db in var/. */
 static void
 shun_path(char *path, size_t len)
+{
+	const char *db = ircd_paths[IRCD_PATH_BANDB];
+	const char *slash = strrchr(db, '/');
+
+	if (getenv("CN_SHUN_FILE") != NULL)	/* test labs: one list per server sharing one install */
+		rb_strlcpy(path, getenv("CN_SHUN_FILE"), len);
+	else if (slash == NULL)
+		rb_strlcpy(path, CNS_FILE, len);
+	else
+		snprintf(path, len, "%.*s/%s", (int)(slash - db), db, CNS_FILE);
+}
+
+/* Where the list was kept before var/, next to ircd.conf. Only read, when var/ has none yet. */
+static void
+shun_old_path(char *path, size_t len)
 {
 	const char *cf = ConfigFileEntry.configfile;
 	const char *slash = cf != NULL ? strrchr(cf, '/') : NULL;
 
-	if (getenv("CN_SHUN_FILE") != NULL)	/* test labs: one list per server sharing one install */
-	{
-		rb_strlcpy(path, getenv("CN_SHUN_FILE"), len);
-		return;
-	}
 	if (slash == NULL)
 		snprintf(path, len, "%s/%s", ircd_paths[IRCD_PATH_ETC], CNS_FILE);
 	else
@@ -410,11 +421,19 @@ static void
 shun_load(void)
 {
 	char path[PATH_MAX], line[BUFSIZE * 2];
+	bool moved = false;
 	FILE *f;
 
 	shun_path(path, sizeof(path));
 	if ((f = fopen(path, "r")) == NULL)
-		return;
+	{
+		if (errno != ENOENT || getenv("CN_SHUN_FILE") != NULL)
+			return;
+		shun_old_path(path, sizeof(path));
+		if ((f = fopen(path, "r")) == NULL)
+			return;
+		moved = true;
+	}
 	while (fgets(line, sizeof(line), f) != NULL)
 	{
 		char *fld[6], *p = line;
@@ -434,6 +453,11 @@ shun_load(void)
 		shun_put(fld[4], atoi(fld[0]) != 0, (time_t) atol(fld[1]), (time_t) atol(fld[2]), fld[3], fld[5]);
 	}
 	fclose(f);
+	if (moved)
+	{
+		ilog(L_MAIN, "cn_shun: shuns read from %s, now kept in var/; the old file can be removed", path);
+		shun_save();
+	}
 }
 
 /* ---- adding and removing ---- */

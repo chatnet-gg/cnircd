@@ -11,7 +11,7 @@ still work.
 A nick is turned into *@<its real IP>. A mask matches
 the shown host, the real host and the real IP, and an
 IP can be a CIDR range (2001:db8:1:2::/64). The list
-is network-wide, is kept in shun.db next to ircd.conf
+is network-wide, is kept in var/shun.db
 and is passed on to servers that link later.
 
 A "%" in front of the mask makes it a soft shun: it
