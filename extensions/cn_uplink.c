@@ -74,7 +74,6 @@ struct cwu_up
 	time_t bad_until;            /* do not pick it as a target before this time */
 	time_t drops[CWU_DROPS];
 	int ndrops;
-	struct timeval probe_start;
 	time_t last_probe;           /* when the last probe finished, 0 = never */
 	bool last_probe_ok;
 	long last_probe_ms;
@@ -82,6 +81,16 @@ struct cwu_up
 };
 
 static struct cwu_up cwu_ups[CWU_MAX];
+
+/* a connection test in flight: the plan may be reordered or replaced before it ends, so it carries the name */
+struct cwu_probe_ctx
+{
+	rb_dlink_node node;
+	rb_fde_t *F;
+	char name[64];
+	struct timeval start;
+};
+static rb_dlink_list cwu_probes;
 static int cwu_n;
 static int cfg_interval = 10, cfg_fail = 3, cfg_ok = 6, cfg_cooldown = 600;
 static int cfg_unstable_drops = 3, cfg_unstable_window = 1800, cfg_unstable_hold = 600;
@@ -142,6 +151,17 @@ modinit(void)
 static void
 moddeinit(void)
 {
+	rb_dlink_node *ptr, *next;
+
+	/* the callback lives in this module: close the tests in flight so it is never called after unload */
+	RB_DLINK_FOREACH_SAFE(ptr, next, cwu_probes.head)
+	{
+		struct cwu_probe_ctx *p = ptr->data;
+
+		rb_dlinkDelete(ptr, &cwu_probes);
+		rb_close(p->F);
+		rb_free(p);
+	}
 	if (cwu_ev != NULL)
 		rb_event_delete(cwu_ev);
 	cwu_ev = NULL;
@@ -472,13 +492,27 @@ cwu_ready(const struct cwu_up *u, time_t now)
 static void
 cwu_probe_cb(rb_fde_t *F, int status, void *data)
 {
-	struct cwu_up *u = data;
+	struct cwu_probe_ctx *p = data;
 	const struct timeval *tv = rb_current_time_tv();
+	struct cwu_up *u = NULL;
+	struct timeval start = p->start;
+	int i;
+
+	for (i = 0; i < cwu_n; i++)
+		if (!irccmp(cwu_ups[i].name, p->name))
+			u = &cwu_ups[i];
+	rb_dlinkDelete(&p->node, &cwu_probes);
+	rb_free(p);
+	if (u == NULL)                  /* no longer in the plan */
+	{
+		rb_close(F);
+		return;
+	}
 
 	u->probing = false;
 	u->last_probe = rb_current_time();
 	u->last_probe_ok = (status == RB_OK);
-	u->last_probe_ms = (tv->tv_sec - u->probe_start.tv_sec) * 1000 + (tv->tv_usec - u->probe_start.tv_usec) / 1000;
+	u->last_probe_ms = (tv->tv_sec - start.tv_sec) * 1000 + (tv->tv_usec - start.tv_usec) / 1000;
 	if (status == RB_OK)
 		u->probes_ok++;
 	else
@@ -507,6 +541,7 @@ cwu_probe(struct cwu_up *u)
 {
 	struct server_conf *sc = find_server_conf(u->name);
 	struct rb_sockaddr_storage ss;
+	struct cwu_probe_ctx *p;
 	rb_fde_t *F;
 	int fam;
 
@@ -526,8 +561,12 @@ cwu_probe(struct cwu_up *u)
 	if (F == NULL)
 		return;
 	u->probing = true;
-	u->probe_start = *rb_current_time_tv();
-	rb_connect_tcp(F, (struct sockaddr *)&ss, NULL, cwu_probe_cb, u, 5);
+	p = rb_malloc(sizeof *p);
+	rb_strlcpy(p->name, u->name, sizeof p->name);
+	p->start = *rb_current_time_tv();
+	p->F = F;
+	rb_dlinkAdd(p, &p->node, &cwu_probes);
+	rb_connect_tcp(F, (struct sockaddr *)&ss, NULL, cwu_probe_cb, p, 5);
 }
 
 static void
@@ -586,9 +625,21 @@ cwu_tick(void *unused)
 	}
 	if (cwu_override_until != 0 && now >= cwu_override_until)
 	{
-		cwu_note("temporary plan expired: back to the plan file");
-		(void) cwu_load_plan(true, false);
-		cwu_check_names();
+		cwu_override_until = 0;
+		if (cwu_load_plan(true, false))
+		{
+			cwu_note("temporary plan expired: back to the plan file");
+			cwu_check_names();
+		}
+		else
+		{
+			/* nothing to go back to: as before UPLINK SET, this module leaves the links alone */
+			memset(cwu_ups, 0, sizeof cwu_ups);
+			cwu_n = 0;
+			cwu_att_idx = cwu_fb_target = cwu_fb_rollback = -1;
+			cwu_fb_pending = false;
+			cwu_note("temporary plan expired: there is no uplink.plan, link management is off");
+		}
 	}
 	if (cwu_frozen || cwu_n == 0)
 		return;
