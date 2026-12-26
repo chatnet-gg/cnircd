@@ -56,15 +56,8 @@
 static const char cn_whois_notify_desc[] =
 	"Adds user mode +W: notifies you when someone /WHOIS's you.";
 
-/* Service/bot nicks that never trigger +W notifications */
-static const char *cn_whois_notify_service_nicks[] = {
-	"NickServ", "ChanServ", "K9", "OS", "ChatWorld", "CW", "Global",
-	"MemoServ", "InfoServ", "SaslServ", "GroupServ", "HostServ",
-	"BotServ", "GameServ", "RPGServ", "HelpServ", "StatServ", "ALIS",
-	"ozone", "teleirc", "telegram", "MatrixBridge", "Scout",
-	"Claude", "Claude-abcX", "cncheck",
-	NULL
-};
+/* Our bots: whoever has one of these cloaks (given by services only) never triggers +W notifications */
+static const char cn_whois_notify_bot_host_prefix[] = "chatnet/bot";
 
 /* Real staff cloak prefix, as written by cn_ip_cloak.c */
 static const char cn_whois_notify_staff_host_prefix[] = "chatnet/staff/";
@@ -83,15 +76,11 @@ struct Message whoisnotify_msgtab = {
 mapi_clist_av1 cn_whois_notify_clist[] = { &whoisnotify_msgtab, NULL };
 
 static bool
-cn_whois_notify_is_service_nick(const char *nick)
+cn_whois_notify_is_bot(struct Client *client_p)
 {
-	const char **p;
-
-	for (p = cn_whois_notify_service_nicks; *p != NULL; p++)
-		if (!irccmp(nick, *p))
-			return true;
-
-	return false;
+	/* services pseudo-clients (+S) and cloaked bots */
+	return IsService(client_p) || !strncmp(client_p->host, cn_whois_notify_bot_host_prefix,
+			sizeof(cn_whois_notify_bot_host_prefix) - 1);
 }
 
 static bool
@@ -115,7 +104,7 @@ whois_notify_wanted(struct Client *source_p, struct Client *target_p)
 	if (source_p == target_p)
 		return false;
 
-	if (cn_whois_notify_is_service_nick(source_p->name))
+	if (cn_whois_notify_is_bot(source_p))
 		return false;
 
 	if (cn_whois_notify_is_staff_host(target_p->host) && cn_whois_notify_is_staff_host(source_p->host))
@@ -191,6 +180,10 @@ whois_notify_umode_check(void *vdata)
 		source_p->umodes |= user_modes['W'];
 		sendto_one_notice(source_p, ":*** Auto-enabling +W (WHOIS notifications)");
 	}
+
+	/* +W is for opers: it goes away with the oper status */
+	if (!IsOper(source_p) && (data->oldumodes & UMODE_OPER))
+		source_p->umodes &= ~user_modes['W'];
 
 	/* +W newly set this call, and not (yet, or ever) an oper */
 	if ((source_p->umodes & user_modes['W']) && !(data->oldumodes & user_modes['W'])
