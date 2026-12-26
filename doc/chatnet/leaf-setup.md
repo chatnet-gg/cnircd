@@ -49,8 +49,8 @@ standard. If you need something different for your box, say it in `ircd.conf` (f
 own `max_number`: the later definition wins).
 
 Files the server keeps next to `ircd.conf` by itself, which you do not create: `exempt-cw.conf` (connection limits
-that ChatNet's services push), and, if you use them, `shun.db`, `jail.db`, `uplink.plan` (see
-[uplink.plan.example](uplink.plan.example)).
+that ChatNet's services push), and, if you use it, `uplink.plan` (see
+[uplink.plan.example](uplink.plan.example)). The shun and jail lists are kept in `var/`.
 
 ## 4. What the ChatNet admin gives you
 
