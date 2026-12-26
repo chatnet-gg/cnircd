@@ -23,6 +23,7 @@ extension_modules = [
   'cn_update',
   'cn_uplink',
   'cn_whois_notify',
+  'cn_setname',
   'createauthonly',
   'createoperonly',
   'drain',
