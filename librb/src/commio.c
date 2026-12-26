@@ -172,15 +172,6 @@ rb_getmaxconnect(void)
 }
 
 /*
- * rb_getnumfd - return the number of fds currently open
- */
-int
-rb_getnumfd(void)
-{
-	return (number_fd);
-}
-
-/*
  * set_sock_buffers - set send and receive buffers for socket
  *
  * inputs	- fd file descriptor

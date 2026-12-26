@@ -235,13 +235,6 @@ authd_check(struct Client *client_p, struct Client *source_p)
 				IsIPSpoof(source_p) ? "255.255.255.255" : source_p->sockhost,
 				source_p->info);
 
-			{
-				hook_data_dnsbl_reject hdata;
-				hdata.client_p = source_p;
-				hdata.dnsbl_name = dnsbl_name;
-				call_hook(h_dnsbl_reject, &hdata);
-			}
-
 			sendto_one(source_p, form_str(ERR_YOUREBANNEDCREEP),
 				me.name, source_p->name, reason);
 
