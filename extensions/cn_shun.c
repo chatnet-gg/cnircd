@@ -76,6 +76,60 @@ struct tempshun
 };
 
 static rb_dlink_list shuns;
+
+/* Removals are remembered until the removed shun would have run out, so a server that missed one (netsplit)
+ * cannot bring it back. */
+struct gone
+{
+	rb_dlink_node node;
+	char *mask;
+	time_t when;		/* removed at: covers every shun on this mask set up to then */
+	time_t until;		/* forget the removal after this */
+};
+static rb_dlink_list gones;
+
+static struct gone *
+gone_find(const char *mask)
+{
+	rb_dlink_node *ptr;
+
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		if (!irccmp(g->mask, mask))
+			return g;
+	}
+	return NULL;
+}
+
+static void
+gone_free(struct gone *g)
+{
+	rb_dlinkDelete(&g->node, &gones);
+	rb_free(g->mask);
+	rb_free(g);
+}
+
+/* true when this is news to us */
+static bool
+gone_put(const char *mask, time_t when, time_t until)
+{
+	struct gone *g = gone_find(mask);
+
+	if (until <= rb_current_time() || (g != NULL && when <= g->when))
+		return false;
+	if (g == NULL)
+	{
+		g = rb_malloc(sizeof(*g));
+		g->mask = rb_strdup(mask);
+		rb_dlinkAdd(g, &g->node, &gones);
+	}
+	g->when = when;
+	if (until > g->until)
+		g->until = until;
+	return true;
+}
 static rb_dlink_list tempshuns;
 static struct ev_entry *expire_event;
 static struct ev_entry *jail_event;
@@ -88,6 +142,7 @@ struct jailed
 {
 	struct Client *client;
 	rb_dlink_node node;
+	char chname[CHANNELLEN + 1];	/* where we put them: the setting may change or go away meanwhile */
 };
 static rb_dlink_list jailed;
 
@@ -104,6 +159,7 @@ static void shun_client_exit(void *);
 static void shun_server_introduced(void *);
 static void shun_whois(void *);
 static void shun_conf_set_channel(void *);
+static void shun_conf_reset(void *);
 static void jail_sweep(void *);
 static void jail_forget(struct Client *);
 
@@ -126,6 +182,7 @@ mapi_hfn_list_av1 cn_shun_hfnlist[] = {
 	{ "doing_whois_global", shun_whois },
 	{ "client_exit", shun_client_exit },
 	{ "server_introduced", shun_server_introduced },
+	{ "conf_read_start", shun_conf_reset },
 	{ NULL, NULL }
 };
 
@@ -235,6 +292,14 @@ shun_conf_set_channel(void *data)
 	shun_channel = EmptyString((const char *) data) ? NULL : rb_strdup(data);
 }
 
+/* a rehash without the line switches it off */
+static void
+shun_conf_reset(void *unused)
+{
+	rb_free(shun_channel);
+	shun_channel = NULL;
+}
+
 /* put a shunned local user in the channel: no notice, no snomask, no chanop, and the usual checks (ban, +i, +k,
  * +l) do not apply, the same way SVSJOIN skips them */
 static void
@@ -290,6 +355,7 @@ jail_join(struct Client *c)
 
 	j = rb_malloc(sizeof(*j));
 	j->client = c;
+	rb_strlcpy(j->chname, chptr->chname, sizeof(j->chname));
 	rb_dlinkAdd(j, &j->node, &jailed);
 }
 
@@ -301,10 +367,11 @@ jail_release(struct jailed *j)
 	struct Channel *chptr;
 	struct membership *msptr;
 
+	chptr = find_channel(j->chname);
 	rb_dlinkDelete(&j->node, &jailed);
 	rb_free(j);
 
-	if (shun_channel == NULL || (chptr = find_channel(shun_channel)) == NULL)
+	if (chptr == NULL)
 		return;
 	if ((msptr = find_channel_membership(chptr, c)) == NULL)
 		return;
@@ -346,7 +413,7 @@ jail_sweep(void *unused)
 	{
 		struct jailed *j = ptr->data;
 
-		if (!is_shunned(j->client))
+		if (!is_shunned(j->client) || irccmp(j->chname, shun_channel))
 			jail_release(j);
 	}
 
@@ -410,6 +477,12 @@ shun_save(void)
 		fprintf(f, "%d\t%ld\t%ld\t%s\t%s\t%s\n", s->soft ? 1 : 0, (long) s->expires, (long) s->set,
 			s->setter, s->mask, s->reason);
 	}
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		fprintf(f, "-\t%ld\t%ld\t%s\n", (long) g->when, (long) g->until, g->mask);
+	}
 	if (fclose(f) != 0 || rename(tmp, path) != 0)
 		ilog(L_MAIN, "cn_shun: cannot replace %s", path);
 }
@@ -440,6 +513,14 @@ shun_load(void)
 		int n;
 
 		line[strcspn(line, "\r\n")] = '\0';
+		if (!strncmp(line, "-\t", 2))
+		{
+			char *when = line + 2, *until, *mask;
+
+			if ((until = strchr(when, '\t')) != NULL && (mask = strchr(until + 1, '\t')) != NULL)
+				(void) gone_put(mask + 1, (time_t) atol(when), (time_t) atol(until + 1));
+			continue;
+		}
 		for (n = 0; n < 5; n++)
 		{
 			fld[n] = p;
@@ -476,7 +557,14 @@ static bool
 shun_add(const char *mask, bool soft, time_t expires, time_t set, const char *setter, const char *reason)
 {
 	struct shun *s = shun_find_mask(mask, soft);
+	struct gone *g = gone_find(mask);
 
+	if (g != NULL)
+	{
+		if (set <= g->when)
+			return false;	/* removed after this copy was made */
+		gone_free(g);
+	}
 	if (s != NULL)
 	{
 		if (set <= s->set)
@@ -504,8 +592,10 @@ shun_put(const char *mask, bool soft, time_t expires, time_t set, const char *se
 	(void) shun_add(mask, soft, expires, set, setter, reason);
 }
 
+/* Remove the shuns on mask and remember it. A live removal (all) takes whatever is there; one replayed at link time
+ * only takes what was set before it, and keeps the sender's end date. Returns true when something changed. */
 static bool
-shun_remove(const char *mask)
+shun_remove(const char *mask, time_t when, time_t until, bool all)
 {
 	bool found = false;
 	int soft;
@@ -513,14 +603,22 @@ shun_remove(const char *mask)
 	for (soft = 0; soft < 2; soft++)
 	{
 		struct shun *s = shun_find_mask(mask, soft != 0);
+		time_t end;
 
-		if (s == NULL)
+		if (s == NULL || (!all && s->set > when))
 			continue;
+		if (s->set > when)
+			when = s->set;
+		end = s->expires != 0 ? s->expires : when + CNS_MAX_MINUTES * 60;
+		if (end > until)
+			until = end;
 		rb_dlinkDelete(&s->node, &shuns);
 		shun_free(s);
 		found = true;
 	}
-	return found;
+	if (until == 0)
+		until = when + CNS_MAX_MINUTES * 60;
+	return gone_put(mask, when, until) || found;
 }
 
 static void
@@ -539,6 +637,13 @@ shun_expire(void *unused)
 		sendto_realops_snomask(SNO_GENERAL, L_ALL, "Shun on %s%s expired", s->soft ? "%" : "", s->mask);
 		rb_dlinkDelete(&s->node, &shuns);
 		shun_free(s);
+		changed = true;
+	}
+	RB_DLINK_FOREACH_SAFE(ptr, next, gones.head)
+	{
+		if (((struct gone *) ptr->data)->until > now)
+			continue;
+		gone_free(ptr->data);
 		changed = true;
 	}
 	if (changed)
@@ -689,13 +794,15 @@ mo_shun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 
 	if (remove)
 	{
-		if (!shun_remove(mask))
+		if (shun_find_mask(mask, false) == NULL && shun_find_mask(mask, true) == NULL)
 		{
 			sendto_one_notice(source_p, ":SHUN: no shun on %s", mask);
 			return;
 		}
+		(void) shun_remove(mask, now, 0, true);
 		shun_save();
-		sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * SHUN DEL %s", mask);
+		sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * SHUN DEL %s %ld", mask,
+				   (long) gone_find(mask)->when);
 		sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE, "%s removed the shun on %s", get_oper_name(source_p), mask);
 		ilog(L_MAIN, "SHUN removed %s by %s", mask, get_oper_name(source_p));
 		return;
@@ -730,6 +837,9 @@ mo_shun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 			reason = reason_buf;
 	}
 	expires = minutes == 0 ? 0 : now + minutes * 60;
+	/* set again right after a removal: must count as newer than it */
+	if (gone_find(mask) != NULL && gone_find(mask)->when >= now)
+		now = gone_find(mask)->when + 1;
 	rb_strlcpy(tmp, reason, sizeof(tmp));
 	clean_text(tmp);
 
@@ -771,12 +881,32 @@ me_shun(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 		if (strchr(mask, '@') == NULL || strlen(mask) > 100 || mask_too_broad(mask))
 			return;
 		if (shun_add(mask, soft, (time_t) atol(parv[3]), (time_t) atol(parv[4]), parv[5], parv[6]))
+		{
 			shun_save();
+			/* news that reached us from a server (a link just made): pass it on to the rest of our side */
+			if (IsServer(source_p))
+				sendto_server(client_p, NULL, CAP_TS6 | CAP_ENCAP, NOCAPS, ":%s ENCAP * SHUN ADD %s %s %s %s :%s",
+					      use_id(source_p), parv[2], parv[3], parv[4], parv[5], parv[6]);
+		}
 	}
 	else if (!irccmp(parv[1], "DEL") && parc >= 3)
 	{
-		if (shun_remove(parv[2]))
+		time_t when = parc > 3 ? (time_t) atol(parv[3]) : rb_current_time();
+
+		if (shun_remove(parv[2], when, 0, true))
 			shun_save();
+	}
+	/* GONE <mask> <when> <until>: a removal replayed to a server that links (older versions ignore it) */
+	else if (!irccmp(parv[1], "GONE") && parc >= 5)
+	{
+		if (strchr(parv[2], '@') == NULL || strlen(parv[2]) > 100)
+			return;
+		if (shun_remove(parv[2], (time_t) atol(parv[3]), (time_t) atol(parv[4]), false))
+		{
+			shun_save();
+			sendto_server(client_p, NULL, CAP_TS6 | CAP_ENCAP, NOCAPS, ":%s ENCAP * SHUN GONE %s %s %s",
+				      use_id(source_p), parv[2], parv[3], parv[4]);
+		}
 	}
 }
 
@@ -937,6 +1067,15 @@ shun_server_introduced(void *data_)
 	if (data->client != &me || target_p == NULL || !IsServer(target_p))
 		return;
 
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		if (g->until > now)
+			sendto_one(target_p, ":%s ENCAP %s SHUN GONE %s %ld %ld", me.id, target_p->name, g->mask,
+				   (long) g->when, (long) g->until);
+	}
+
 	RB_DLINK_FOREACH(ptr, shuns.head)
 	{
 		struct shun *s = ptr->data;
@@ -970,6 +1109,8 @@ moddeinit(void)
 		jail_release(ptr->data);
 	rb_free(shun_channel);
 	shun_channel = NULL;
+	RB_DLINK_FOREACH_SAFE(ptr, next, gones.head)
+		gone_free(ptr->data);
 	RB_DLINK_FOREACH_SAFE(ptr, next, shuns.head)
 	{
 		rb_dlinkDelete(ptr, &shuns);
