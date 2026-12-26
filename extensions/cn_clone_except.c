@@ -111,6 +111,10 @@ cwx_valid_host(const char *host)
 	if (len == 0 || len >= CWX_HOSTMAX)
 		return false;
 
+	/* the generated file keeps the host in a comment too: this would end it early or nest another */
+	if (strstr(host, "*/") != NULL || strstr(host, "/*") != NULL)
+		return false;
+
 	for (; *host != '\0'; host++)
 	{
 		if (!(isalnum((unsigned char)*host) || *host == '.' || *host == ':' || *host == '-' ||
