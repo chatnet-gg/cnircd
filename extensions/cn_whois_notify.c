@@ -192,6 +192,10 @@ whois_notify_umode_check(void *vdata)
 		sendto_one_notice(source_p, ":*** Auto-enabling +W (WHOIS notifications)");
 	}
 
+	/* +W is for opers: it goes away with the oper status */
+	if (!IsOper(source_p) && (data->oldumodes & UMODE_OPER))
+		source_p->umodes &= ~user_modes['W'];
+
 	/* +W newly set this call, and not (yet, or ever) an oper */
 	if ((source_p->umodes & user_modes['W']) && !(data->oldumodes & user_modes['W'])
 			&& !IsOper(source_p))
