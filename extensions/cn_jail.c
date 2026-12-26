@@ -586,6 +586,9 @@ jail_remove(const char *mask, time_t when, time_t until, bool all)
 	}
 	if (until == 0)
 		until = when + CNS_MAX_MINUTES * 60;
+	/* run out but not swept yet: remember it all the same, the caller reads the record */
+	if (until <= rb_current_time())
+		until = rb_current_time() + 60;
 	return gone_put(mask, when, until) || found;
 }
 
