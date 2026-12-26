@@ -28,11 +28,16 @@
 #include <commio-int.h>
 #include <commio-ssl.h>
 #include <event-int.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #define HAVE_SSL 1
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
+#endif
+
+#ifdef HAVE_LIBSCTP
+#include <netinet/sctp.h>
 #endif
 
 

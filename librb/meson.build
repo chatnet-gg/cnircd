@@ -47,26 +47,21 @@ librb_checks = {
   'HAVE_CRYPT_H': cc.check_header('crypt.h'),
   'HAVE_PORT_H': cc.check_header('port.h'),
   'HAVE_SYS_DEVPOLL_H': cc.check_header('sys/devpoll.h'),
-  'HAVE_SYS_EPOLL_H': cc.check_header('sys/epoll.h'),
-  'HAVE_SYS_EVENT_H': cc.check_header('sys/event.h'),
   'HAVE_SYS_POLL_H': cc.check_header('sys/poll.h'),
-  'HAVE_SYS_SELECT_H': cc.check_header('sys/select.h'),
   'HAVE_SYS_SIGNALFD_H': cc.check_header('sys/signalfd.h'),
-  'HAVE_SYS_TIMERFD_H': cc.check_header('sys/timerfd.h'),
 
   'HAVE_ARC4RANDOM': cc.has_function('arc4random'),
   'HAVE_DLINFO': cc.has_function('dlinfo', dependencies: dl_dep),
   'HAVE_EPOLL_CTL': cc.has_function('epoll_ctl', prefix: '#include <sys/epoll.h>'),
   'HAVE_GETEXECNAME': cc.has_function('getexecname'),
   'HAVE_KEVENT': cc.has_function('kevent', prefix: '#include <sys/event.h>'),
-  'HAVE_NANOSLEEP': cc.has_function('nanosleep', dependencies: rt_dep),
   'HAVE_PORT_CREATE': cc.has_function('port_create', prefix: '#include <port.h>'),
   'HAVE_SIGNALFD': cc.has_function('signalfd'),
   'HAVE_STRCASESTR': cc.has_function('strcasestr'),
   'HAVE_STRLCAT': cc.has_function('strlcat'),
   'HAVE_STRLCPY': cc.has_function('strlcpy'),
   'HAVE_TIMER_CREATE': cc.has_function('timer_create', dependencies: rt_dep, prefix: '#include <time.h>'),
-  'HAVE_TIMERFD_CREATE': cc.has_function('timerfd_create', prefix: '#include <sys/timerfd.h>'),
+  'USE_TIMERFD_CREATE': cc.has_function('timerfd_create', prefix: '#include <sys/timerfd.h>'),
 
   'HAVE_DEVPOLL': fs.exists('/dev/poll'),
   'RB_SOCKADDR_HAS_SA_LEN': cc.has_member('struct sockaddr', 'sa_len', prefix: '#include <sys/types.h>\n#include <sys/socket.h>'),
@@ -78,7 +73,7 @@ foreach define, found : librb_checks
 endforeach
 
 if host_machine.endian() == 'big'
-  conf_data.set('WORDS_BIGENDIAN', 1)
+  librb_conf_data.set('WORDS_BIGENDIAN', 1)
 endif
 
 # TLS backend configuration (passed from parent)
@@ -94,8 +89,11 @@ if have_gnutls
   librb_conf_data.set('HAVE_GNUTLS', 1)
 endif
 
+if have_sctp
+  librb_conf_data.set('HAVE_LIBSCTP', 1)
+endif
+
 librb_dash_config_h = configure_file(
-  input: 'librb-config.h.in',
   output: 'librb-config.h',
   configuration: librb_conf_data,
   install: false
