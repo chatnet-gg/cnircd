@@ -50,6 +50,13 @@ static const char *argv[] = {
 void ircd_util_init(const char *name)
 {
 	rb_strlcpy(argv0, name, sizeof(argv0));
+
+	/* the .conf files are copied into the working directory, so drop
+	 * the source path, which depends on where the build dir is */
+	const char *base = strrchr(name, '/');
+	if (base != NULL)
+		name = base + 1;
+
 	snprintf(configfile, sizeof(configfile), "%sonf", name);
 	snprintf(logfile, sizeof(logfile), "%s.log", name);
 	snprintf(pidfile, sizeof(pidfile), "%s.pid", name);
