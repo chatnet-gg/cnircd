@@ -17,7 +17,6 @@ extension_modules = [
   'cn_shun',
   'cn_svsjoin',
   'cn_ip_cloak',
-  'cn_opmreport',
   'cn_history',
   'cn_swhois',
   'cn_jail',

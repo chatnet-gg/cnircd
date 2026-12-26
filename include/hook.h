@@ -67,8 +67,6 @@ extern int h_message_handler;
 extern int h_unknown_command;
 extern int h_parse_end;
 extern int h_user_welcome;
-extern int h_dnsbl_reject;
-extern int h_dnsbl_check_result;
 
 void init_hook(void);
 int register_hook(const char *name);
@@ -255,27 +253,5 @@ typedef struct
 {
 	bool signal;
 } hook_data_rehash;
-
-/* fired right before a client is disconnected for being listed on a DNSBL,
- * see authd_check() in s_user.c -- lets extensions report it somewhere
- * other than the SNO_REJ snomask (e.g. a channel). */
-typedef struct
-{
-	struct Client *client_p;
-	const char *dnsbl_name;
-} hook_data_dnsbl_reject;
-
-/* fired for each reply to authd_manual_dnsbl_check(): one call per
- * configured DNSBL (dnsbl_name/hit set), then one final call with
- * dnsbl_name == NULL to mean "no more results" -- bad_ip is set instead
- * if the given string did not parse as an IP at all. */
-typedef struct
-{
-	const char *ip;
-	const char *dnsbl_name;	/* NULL on the final/closing call */
-	bool hit;
-	bool bad_ip;
-	bool no_dnsbl_configured;
-} hook_data_dnsbl_check_result;
 
 #endif

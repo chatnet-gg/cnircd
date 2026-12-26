@@ -81,7 +81,6 @@ void authd_abort_client(struct Client *);
 void add_dnsbl_entry(const char *host, const char *reason, uint8_t iptype, rb_dlink_list *filters);
 void del_dnsbl_entry(const char *host);
 void del_dnsbl_entry_all(void);
-void authd_manual_dnsbl_check(const char *ip);
 
 bool set_authd_timeout(const char *key, int timeout);
 void ident_check_enable(bool enabled);

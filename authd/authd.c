@@ -29,18 +29,12 @@ static void error_cb(rb_helper *helper) __noreturn;
 static void handle_reload(int parc, char *parv[]);
 static void handle_stat(int parc, char *parv[]);
 static void handle_options(int parc, char *parv[]);
-static void handle_dnsbl_check(int parc, char *parv[]);
-
-/* in providers/dnsbl.c -- on-demand check of an arbitrary IP against every
- * configured DNSBL, not tied to a connecting client */
-extern void check_dnsbl_manual(const char *ip);
 
 rb_helper *authd_helper = NULL;
 authd_cmd_handler authd_cmd_handlers[256] = {
 	['C'] = handle_new_connection,
 	['D'] = handle_resolve_dns,
 	['E'] = handle_cancel_connection,
-	['K'] = handle_dnsbl_check,
 	['O'] = handle_options,
 	['R'] = handle_reload,
 	['S'] = handle_stat,
@@ -104,15 +98,6 @@ handle_options(int parc, char *parv[])
 	}
 
 	handler->handler(parv[1], parc - 2, (const char **)&parv[2]);
-}
-
-static void
-handle_dnsbl_check(int parc, char *parv[])
-{
-	if(parc < 2)
-		return;
-
-	check_dnsbl_manual(parv[1]);
 }
 
 static void
