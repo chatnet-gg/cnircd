@@ -340,10 +340,16 @@ m_join(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_p
 			 */
 			if(i != ERR_CUSTOM)
 				send_join_error(source_p, i, name);
+			if(flags & CHFL_CHANOP)
+				destroy_channel(chptr);
 			continue;
 		}
 		else if(chptr != chptr2)
+		{
 			sendto_one_numeric(source_p, ERR_LINKCHANNEL, form_str(ERR_LINKCHANNEL), name, chptr2->chname);
+			if(flags & CHFL_CHANOP)
+				destroy_channel(chptr);
+		}
 
 		chptr = chptr2;
 
@@ -1421,18 +1427,28 @@ abort_netjoin_batch(void *arg)
 	rb_dlink_node *ptr, *next_ptr;
 	struct NetjoinBatch *batch = NULL;
 
-	if (!IsServer(data->target) || HasSentEob(data->target))
+	if (!IsServer(data->target))
 		return;
 
 	RB_DLINK_FOREACH_SAFE(ptr, next_ptr, netjoin_batches.head)
 	{
+		bool downstream = false;
 		batch = ptr->data;
-		if (batch->target == data->target)
+
+		for (struct Client *sptr = batch->target; !IsMe(sptr); sptr = sptr->servptr)
+		{
+			if (sptr == data->target)
+			{
+				downstream = true;
+				break;
+			}
+		}
+
+		if (downstream)
 		{
 			sendto_local_clients_with_capability(CLICAP_BATCH, ":%s BATCH -%s", me.name, batch->id);
 			rb_free(batch);
 			rb_dlinkDestroy(ptr, &netjoin_batches);
-			return;
 		}
 	}
 }
