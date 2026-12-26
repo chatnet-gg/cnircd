@@ -51,6 +51,60 @@ struct jail
 };
 
 static rb_dlink_list jails;
+
+/* Removals are remembered until the removed jail would have run out, so a server that missed one (netsplit)
+ * cannot bring it back. */
+struct gone
+{
+	rb_dlink_node node;
+	char *mask;
+	time_t when;		/* removed at: covers every jail on this mask set up to then */
+	time_t until;		/* forget the removal after this */
+};
+static rb_dlink_list gones;
+
+static struct gone *
+gone_find(const char *mask)
+{
+	rb_dlink_node *ptr;
+
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		if (!irccmp(g->mask, mask))
+			return g;
+	}
+	return NULL;
+}
+
+static void
+gone_free(struct gone *g)
+{
+	rb_dlinkDelete(&g->node, &gones);
+	rb_free(g->mask);
+	rb_free(g);
+}
+
+/* true when this is news to us */
+static bool
+gone_put(const char *mask, time_t when, time_t until)
+{
+	struct gone *g = gone_find(mask);
+
+	if (until <= rb_current_time() || (g != NULL && when <= g->when))
+		return false;
+	if (g == NULL)
+	{
+		g = rb_malloc(sizeof(*g));
+		g->mask = rb_strdup(mask);
+		rb_dlinkAdd(g, &g->node, &gones);
+	}
+	g->when = when;
+	if (until > g->until)
+		g->until = until;
+	return true;
+}
 static struct ev_entry *expire_event;
 static struct ev_entry *cell_event;
 
@@ -391,6 +445,12 @@ jail_save(void)
 		fprintf(f, "%d\t%ld\t%ld\t%s\t%s\t%s\n", s->soft ? 1 : 0, (long) s->expires, (long) s->set,
 			s->setter, s->mask, s->reason);
 	}
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		fprintf(f, "-\t%ld\t%ld\t%s\n", (long) g->when, (long) g->until, g->mask);
+	}
 	if (fclose(f) != 0 || rename(tmp, path) != 0)
 		ilog(L_MAIN, "cn_jail: cannot replace %s", path);
 }
@@ -421,6 +481,14 @@ jail_load(void)
 		int n;
 
 		line[strcspn(line, "\r\n")] = '\0';
+		if (!strncmp(line, "-\t", 2))
+		{
+			char *when = line + 2, *until, *mask;
+
+			if ((until = strchr(when, '\t')) != NULL && (mask = strchr(until + 1, '\t')) != NULL)
+				(void) gone_put(mask + 1, (time_t) atol(when), (time_t) atol(until + 1));
+			continue;
+		}
 		for (n = 0; n < 5; n++)
 		{
 			fld[n] = p;
@@ -457,7 +525,14 @@ static bool
 jail_add(const char *mask, bool soft, time_t expires, time_t set, const char *setter, const char *reason)
 {
 	struct jail *s = jail_find_mask(mask, soft);
+	struct gone *g = gone_find(mask);
 
+	if (g != NULL)
+	{
+		if (set <= g->when)
+			return false;	/* removed after this copy was made */
+		gone_free(g);
+	}
 	if (s != NULL)
 	{
 		if (set <= s->set)
@@ -485,8 +560,10 @@ jail_put(const char *mask, bool soft, time_t expires, time_t set, const char *se
 	(void) jail_add(mask, soft, expires, set, setter, reason);
 }
 
+/* Remove the jails on mask and remember it. A live removal (all) takes whatever is there; one replayed at link time
+ * only takes what was set before it, and keeps the sender's end date. Returns true when something changed. */
 static bool
-jail_remove(const char *mask)
+jail_remove(const char *mask, time_t when, time_t until, bool all)
 {
 	bool found = false;
 	int soft;
@@ -494,14 +571,22 @@ jail_remove(const char *mask)
 	for (soft = 0; soft < 2; soft++)
 	{
 		struct jail *s = jail_find_mask(mask, soft != 0);
+		time_t end;
 
-		if (s == NULL)
+		if (s == NULL || (!all && s->set > when))
 			continue;
+		if (s->set > when)
+			when = s->set;
+		end = s->expires != 0 ? s->expires : when + CNS_MAX_MINUTES * 60;
+		if (end > until)
+			until = end;
 		rb_dlinkDelete(&s->node, &jails);
 		jail_free(s);
 		found = true;
 	}
-	return found;
+	if (until == 0)
+		until = when + CNS_MAX_MINUTES * 60;
+	return gone_put(mask, when, until) || found;
 }
 
 static void
@@ -520,6 +605,13 @@ jail_expire(void *unused)
 		sendto_realops_snomask(SNO_GENERAL, L_ALL, "Jail on %s%s expired", s->soft ? "%" : "", s->mask);
 		rb_dlinkDelete(&s->node, &jails);
 		jail_free(s);
+		changed = true;
+	}
+	RB_DLINK_FOREACH_SAFE(ptr, next, gones.head)
+	{
+		if (((struct gone *) ptr->data)->until > now)
+			continue;
+		gone_free(ptr->data);
 		changed = true;
 	}
 	if (changed)
@@ -670,13 +762,15 @@ mo_jail(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 
 	if (remove)
 	{
-		if (!jail_remove(mask))
+		if (jail_find_mask(mask, false) == NULL && jail_find_mask(mask, true) == NULL)
 		{
 			sendto_one_notice(source_p, ":JAIL: no jail on %s", mask);
 			return;
 		}
+		(void) jail_remove(mask, now, 0, true);
 		jail_save();
-		sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * JAIL DEL %s", mask);
+		sendto_match_servs(source_p, "*", CAP_ENCAP, NOCAPS, "ENCAP * JAIL DEL %s %ld", mask,
+				   (long) gone_find(mask)->when);
 		sendto_realops_snomask(SNO_GENERAL, L_ALL | L_NETWIDE, "%s removed the jail on %s", get_oper_name(source_p), mask);
 		ilog(L_MAIN, "JAIL removed %s by %s", mask, get_oper_name(source_p));
 		return;
@@ -711,6 +805,9 @@ mo_jail(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 			reason = reason_buf;
 	}
 	expires = minutes == 0 ? 0 : now + minutes * 60;
+	/* set again right after a removal: must count as newer than it */
+	if (gone_find(mask) != NULL && gone_find(mask)->when >= now)
+		now = gone_find(mask)->when + 1;
 	rb_strlcpy(tmp, reason, sizeof(tmp));
 	clean_text(tmp);
 
@@ -767,12 +864,32 @@ me_jail(struct MsgBuf *msgbuf_p, struct Client *client_p, struct Client *source_
 		if (strchr(mask, '@') == NULL || strlen(mask) > 100 || mask_too_broad(mask))
 			return;
 		if (jail_add(mask, soft, (time_t) atol(parv[3]), (time_t) atol(parv[4]), parv[5], parv[6]))
+		{
 			jail_save();
+			/* news that reached us from a server (a link just made): pass it on to the rest of our side */
+			if (IsServer(source_p))
+				sendto_server(client_p, NULL, CAP_TS6 | CAP_ENCAP, NOCAPS, ":%s ENCAP * JAIL ADD %s %s %s %s :%s",
+					      use_id(source_p), parv[2], parv[3], parv[4], parv[5], parv[6]);
+		}
 	}
 	else if (!irccmp(parv[1], "DEL") && parc >= 3)
 	{
-		if (jail_remove(parv[2]))
+		time_t when = parc > 3 ? (time_t) atol(parv[3]) : rb_current_time();
+
+		if (jail_remove(parv[2], when, 0, true))
 			jail_save();
+	}
+	/* GONE <mask> <when> <until>: a removal replayed to a server that links (older versions ignore it) */
+	else if (!irccmp(parv[1], "GONE") && parc >= 5)
+	{
+		if (strchr(parv[2], '@') == NULL || strlen(parv[2]) > 100)
+			return;
+		if (jail_remove(parv[2], (time_t) atol(parv[3]), (time_t) atol(parv[4]), false))
+		{
+			jail_save();
+			sendto_server(client_p, NULL, CAP_TS6 | CAP_ENCAP, NOCAPS, ":%s ENCAP * JAIL GONE %s %s %s",
+				      use_id(source_p), parv[2], parv[3], parv[4]);
+		}
 	}
 }
 
@@ -855,6 +972,15 @@ jail_server_introduced(void *data_)
 	if (data->client != &me || target_p == NULL || !IsServer(target_p))
 		return;
 
+	RB_DLINK_FOREACH(ptr, gones.head)
+	{
+		struct gone *g = ptr->data;
+
+		if (g->until > now)
+			sendto_one(target_p, ":%s ENCAP %s JAIL GONE %s %ld %ld", me.id, target_p->name, g->mask,
+				   (long) g->when, (long) g->until);
+	}
+
 	RB_DLINK_FOREACH(ptr, jails.head)
 	{
 		struct jail *s = ptr->data;
@@ -886,6 +1012,8 @@ moddeinit(void)
 	remove_conf_item("general", "jail_channel");
 	RB_DLINK_FOREACH_SAFE(ptr, next, inmates.head)
 		cell_release(ptr->data);
+	RB_DLINK_FOREACH_SAFE(ptr, next, gones.head)
+		gone_free(ptr->data);
 	RB_DLINK_FOREACH_SAFE(ptr, next, jails.head)
 	{
 		rb_dlinkDelete(ptr, &jails);
