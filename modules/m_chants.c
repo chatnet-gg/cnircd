@@ -44,6 +44,7 @@
 #include "s_conf.h"
 #include "s_newconf.h"
 #include "s_serv.h"
+#include "logger.h"
 #include "send.h"
 #include "numeric.h"
 #include "msg.h"
@@ -81,17 +82,21 @@ do_chants(struct Client *source_p, struct Client *client_p, const char *chname, 
 	if (isnew)
 		chptr->mode.mode |= MODE_PERMANENT;
 
-	sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
-			     "%s used CHANTS on %s: TS %ld -> %ld%s",
-			     source_p->name, chptr->chname,
-			     (long) chptr->channelts, (long) newts,
-			     isnew ? " (no local members here yet, marked +P so it sticks)" : "");
+	/* this notice already reaches the opers of the whole network: the other servers apply it quietly */
+	if (from_oper)
+		sendto_realops_snomask(SNO_GENERAL, L_NETWIDE,
+				     "%s used CHANTS on %s: TS %ld -> %ld%s",
+				     source_p->name, chptr->chname,
+				     (long) chptr->channelts, (long) newts,
+				     isnew ? " (no local members here yet, marked +P so it sticks)" : "");
+	ilog(L_MAIN, "CHANTS %s: TS %ld -> %ld (by %s)", chptr->chname, (long) chptr->channelts, (long) newts,
+	     source_p->name);
 
 	chptr->channelts = newts;
 
 	sendto_server(client_p, chptr, CAP_TS6, NOCAPS,
 		      ":%s CHANTS %s %ld",
-		      from_oper ? source_p->name : use_id(source_p),
+		      from_oper ? me.id : use_id(source_p),	/* servers take it from a server only */
 		      chptr->chname, (long) newts);
 }
 
