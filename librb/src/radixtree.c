@@ -612,7 +612,7 @@ rb_radixtree_elem_find(rb_radixtree *dict, const char *key, int fuzzy)
 	if (ckey_buf != NULL)
 		rb_free(ckey_buf);
 
-	return &delem->leaf;
+	return delem != NULL ? &delem->leaf : NULL;
 }
 
 /*
