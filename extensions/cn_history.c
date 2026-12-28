@@ -463,9 +463,6 @@ hook_join(void *data_)
 	if (!MyClient(client_p) || !history_allowed(chptr))
 		return;
 
-	sendto_one(client_p, ":%s NOTICE %s :*** %s keeps its recent messages (+H): people who join can read them.",
-		me.name, client_p->name, chptr->chname);
-
 	/* these ask for what they want with CHATHISTORY */
 	if (IsClientCapable(client_p, CLICAP_CHATHISTORY))
 		return;
