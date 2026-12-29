@@ -2,6 +2,8 @@
 
 ## cnircd (unreleased)
 
+- **Network icon.** Solanum's `extensions/network_icon` sends the IRCv3 `draft/ICON` ISUPPORT token; the ChatNet
+  standard loads it and points `general::network_icon_url` at the chatnet.gg icon.
 - **The ChatNet standard configuration ships with the program.** It is installed in `standard/` and a server's `ircd.conf`
   pulls it in with one line (`.include "standard/leaf.conf"`, `hub.conf` or `leaf-webirc.conf`); a new version brings the new
   standard by itself. Servers that include their own copies of `chatnet-*.conf` keep working.
