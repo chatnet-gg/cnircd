@@ -49,8 +49,11 @@ static const char multiline_desc[] =
 static char capdata_buf[BUFSIZE];
 static unsigned int old_max_lines = 0;
 static unsigned int old_max_bytes = 0;
-static unsigned int max_lines = 0;
-static unsigned int max_bytes = 0;
+/* without these a server that sets no limit would refuse every batch */
+#define MULTILINE_DEFAULT_MAX_LINES 10
+#define MULTILINE_DEFAULT_MAX_BYTES 2000
+static unsigned int max_lines = MULTILINE_DEFAULT_MAX_LINES;
+static unsigned int max_bytes = MULTILINE_DEFAULT_MAX_BYTES;
 
 static int multiline_modinit(void);
 static void multiline_moddeinit(void);
@@ -127,6 +130,8 @@ multiline_modinit(void)
 
 	add_conf_item("general", "multiline_max_bytes", CF_INT, conf_set_multiline_max_bytes);
 	add_conf_item("general", "multiline_max_lines", CF_INT, conf_set_multiline_max_lines);
+	/* for a MODLOAD; at startup the configuration is read after this */
+	snprintf(capdata_buf, sizeof(capdata_buf), "max-bytes=%u,max-lines=%u", max_bytes, max_lines);
 
 	return 1;
 }
@@ -151,6 +156,9 @@ multiline_conf_store(void *unused)
 {
 	old_max_bytes = max_bytes;
 	old_max_lines = max_lines;
+	/* a limit removed from the configuration goes back to the default */
+	max_bytes = MULTILINE_DEFAULT_MAX_BYTES;
+	max_lines = MULTILINE_DEFAULT_MAX_LINES;
 }
 
 static void
