@@ -41,6 +41,7 @@ static uint64_t CAP_MULTILINE;
 static uint64_t CLICAP_MULTILINE;
 static int h_multiline_message_user;
 static int h_multiline_message_channel;
+static int h_privmsg_channel_delivered;
 
 static const char multiline_desc[] =
 	"Allows clients to send batches containing multiple lines at once (draft/multiline batch type).";
@@ -73,6 +74,7 @@ mapi_hfn_list_av1 multiline_hfn_list[] = {
 mapi_hlist_av1 multiline_hlist[] = {
 	{ "multiline_message_user", &h_multiline_message_user },
 	{ "multiline_message_channel", &h_multiline_message_channel },
+	{ "privmsg_channel_delivered", &h_privmsg_channel_delivered },
 	{ NULL, NULL },
 };
 
@@ -401,6 +403,30 @@ send_channel_batch(struct Client *client_p, struct Client *source_p,
 	if (!local)
 		sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
 			0, NULL, "BATCH -%s", batch->id);
+
+	/* as m_message does for each delivered message (channel history); servers
+	 * with no member only get what is relayed from here, as plain lines */
+	if (type == ALL_MEMBERS && !opmod)
+	{
+		bool msgid_used = false;
+
+		RB_DLINK_FOREACH(ptr, batch->messages.head)
+		{
+			struct BatchMessage *data = ptr->data;
+			struct MsgBuf line = { 0 };
+
+			if (EmptyString(data->msg.para[2]))
+				continue;
+
+			/* the batch has one msgid: it goes with the first line, as in the fallback above */
+			if (msgid > -1 && !msgid_used)
+				msgbuf_append_tag(&line, "msgid", tags[msgid].value, CLICAP_MESSAGE_TAGS);
+			msgid_used = true;
+
+			hook_data_privmsg_channel hdata = { msgtype, source_p, chptr, data->msg.para[2], 0, &line };
+			call_hook(h_privmsg_channel_delivered, &hdata);
+		}
+	}
 
 	/* send an echo-message */
 	if (MyClient(source_p) && IsClientCapable(source_p, CLICAP_ECHO_MESSAGE))
