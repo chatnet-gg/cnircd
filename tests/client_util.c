@@ -29,6 +29,7 @@
 #include "s_newconf.h"
 #include "parse.h"
 #include "listener.h"
+#include "scache.h"
 
 #define MSG "%s:%d (%s)", __FILE__, __LINE__, __FUNCTION__
 
@@ -150,6 +151,8 @@ struct Client *make_remote_server_full(struct Client *uplink, const char *name, 
 
 	make_server(client);
 	SetServer(client);
+	/* as the server burst does, so that code looking up the server name finds it */
+	client->serv->nameinfo = scache_connect(client->name, client->info, 0);
 
 	add_to_client_hash(client->name, client);
 	if (strlen(id))
