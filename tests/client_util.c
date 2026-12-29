@@ -29,6 +29,7 @@
 #include "s_newconf.h"
 #include "parse.h"
 #include "listener.h"
+#include "scache.h"
 
 #define MSG "%s:%d (%s)", __FILE__, __LINE__, __FUNCTION__
 
@@ -52,9 +53,7 @@ struct Client *make_local_unknown(void)
 	struct Client *client;
 
 	client = make_client(NULL);
-	rb_dlinkMoveNode(&client->localClient->tnode, &unknown_list, &lclient_list);
 	client->servptr = &me;
-	rb_dlinkAdd(client, &client->lnode, &client->servptr->serv->users);
 	client->localClient->listener = &fake_listener;
 	fake_listener.ref_count++;
 	client->preClient->auth.accepted = true;
@@ -90,12 +89,15 @@ struct Client *make_local_person_full_id(const char *nick, const char *username,
 	client = make_local_unknown();
 	make_user(client);
 	SetClient(client);
+	rb_dlinkMoveNode(&client->localClient->tnode, &unknown_list, &lclient_list);
+	rb_dlinkAdd(client, &client->lnode, &client->servptr->serv->users);
 
 	rb_inet_pton_sock(ip, &client->localClient->ip);
 	rb_strlcpy(client->id, id, sizeof(client->id));
 	rb_strlcpy(client->name, nick, sizeof(client->name));
 	rb_strlcpy(client->username, username, sizeof(client->username));
 	rb_strlcpy(client->host, hostname, sizeof(client->host));
+	rb_strlcpy(client->orighost, hostname, sizeof(client->orighost));
 	rb_inet_ntop_sock((struct sockaddr *)&client->localClient->ip, client->sockhost, sizeof(client->sockhost));
 	rb_strlcpy(client->info, realname, sizeof(client->info));
 
@@ -150,6 +152,8 @@ struct Client *make_remote_server_full(struct Client *uplink, const char *name, 
 
 	make_server(client);
 	SetServer(client);
+	/* as the server burst does, so that code looking up the server name finds it */
+	client->serv->nameinfo = scache_connect(client->name, client->info, 0);
 
 	add_to_client_hash(client->name, client);
 	if (strlen(id))
@@ -188,13 +192,14 @@ struct Client *make_remote_person_full_id(struct Client *server, const char *nic
 	SetRemoteClient(client);
 
 	client->servptr = server;
-	rb_dlinkAdd(server, &server->lnode, &server->servptr->serv->users);
+	rb_dlinkAdd(client, &client->lnode, &server->serv->users);
 
 	rb_inet_pton_sock(ip, &addr);
 	rb_strlcpy(client->id, id, sizeof(client->id));
 	rb_strlcpy(client->name, nick, sizeof(client->name));
 	rb_strlcpy(client->username, username, sizeof(client->username));
 	rb_strlcpy(client->host, hostname, sizeof(client->host));
+	rb_strlcpy(client->orighost, hostname, sizeof(client->orighost));
 	rb_inet_ntop_sock((struct sockaddr *)&addr, client->sockhost, sizeof(client->sockhost));
 	rb_strlcpy(client->info, realname, sizeof(client->info));
 

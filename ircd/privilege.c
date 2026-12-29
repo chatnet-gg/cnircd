@@ -162,7 +162,9 @@ privilegeset_add_privilegeset(struct PrivilegeSet *dst, const struct PrivilegeSe
 
 	dst->allocated_size = alloc_size;
 
-	memcpy(dst->priv_storage + cur_size, src->priv_storage, src->stored_size);
+	/* an empty set has no storage at all, and memcpy() does not take NULL */
+	if (src->stored_size > 0)
+		memcpy(dst->priv_storage + cur_size, src->priv_storage, src->stored_size);
 	dst->size += src->size;
 
 	privilegeset_index(dst);
@@ -231,6 +233,10 @@ privilegeset_in_set(const struct PrivilegeSet *set, const char *priv)
 {
 	s_assert(set != NULL);
 	s_assert(priv != NULL);
+
+	/* nor does bsearch() */
+	if (set->size == 0)
+		return false;
 
 	const char **found = bsearch(&priv, set->privs, set->size, sizeof *set->privs, privilegeset_cmp_priv);
 	return found != NULL;

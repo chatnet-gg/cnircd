@@ -713,7 +713,6 @@ set_default_conf(void)
 	/* ServerInfo.name = ServerInfo.name; */
 	ServerInfo.description = NULL;
 	ServerInfo.network_name = NULL;
-	ServerInfo.network_icon = NULL;
 
 	memset(&ServerInfo.bind4, 0, sizeof(ServerInfo.bind4));
 	SET_SS_FAMILY(&ServerInfo.bind4, AF_UNSPEC);
@@ -1554,10 +1553,8 @@ clear_out_old_conf(void)
 	/* clean out ServerInfo */
 	rb_free(ServerInfo.description);
 	ServerInfo.description = NULL;
-	rb_free(ServerInfo.network_icon);
 	rb_free(ServerInfo.network_name);
 	ServerInfo.network_name = NULL;
-	ServerInfo.network_icon = NULL;
 
 	ServerInfo.ssld_count = 1;
 
