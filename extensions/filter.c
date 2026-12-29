@@ -56,6 +56,8 @@ static int modinit(void);
 static void moddeinit(void);
 static void filter_msg_user(void *data);
 static void filter_msg_channel(void *data);
+static void filter_multiline_user(void *data);
+static void filter_multiline_channel(void *data);
 static void filter_client_quit(void *data);
 static void on_client_exit(void *data);
 static void filter_init_conf(void *data);
@@ -72,6 +74,10 @@ static char *filter_data = NULL;
 static size_t filter_data_len = 0;
 static hs_database_t *filter_db;
 static hs_scratch_t *filter_scratch;
+/* grown as needed: a joined multiline message is far longer than one IRC line */
+static char *check_buffer, *clean_buffer;
+static size_t check_buffer_len, clean_buffer_len;
+
 
 static int filter_enable = 1;
 static int filter_sees_user_info = 0;
@@ -109,6 +115,8 @@ static unsigned filter_chmode, filter_umode;
 mapi_hfn_list_av1 filter_hfnlist[] = {
 	{ "privmsg_user", filter_msg_user },
 	{ "privmsg_channel", filter_msg_channel },
+	{ "multiline_message_user", filter_multiline_user },
+	{ "multiline_message_channel", filter_multiline_channel },
 	{ "client_quit", filter_client_quit },
 	{ "client_exit", on_client_exit },
 	{ "conf_read_start", filter_init_conf },
@@ -169,6 +177,8 @@ moddeinit(void)
 	hs_free_database(filter_db);
 	rb_free(filter_data);
 	rb_free(filter_exit_message);
+	rb_free(check_buffer);
+	rb_free(clean_buffer);
 	remove_conf_item("general", "filter_sees_user_info");
 	remove_conf_item("general", "filter_bypass_all");
 	remove_conf_item("general", "filter_exit_message");
@@ -438,8 +448,21 @@ int match_callback(unsigned id,
 	return 0;
 }
 
-static char check_buffer[2000];
-static char clean_buffer[BUFSIZE];
+static void
+grow_buffer(char **buffer, size_t *len, size_t need)
+{
+	if (need > *len) {
+		*buffer = rb_realloc(*buffer, need);
+		*len = need;
+	}
+}
+
+static char *
+copy_to_clean_buffer(const char *text)
+{
+	grow_buffer(&clean_buffer, &clean_buffer_len, strlen(text) + 1);
+	return strcpy(clean_buffer, text);
+}
 
 unsigned match_message(const char *prefix,
                        struct Client *source,
@@ -457,7 +480,9 @@ unsigned match_message(const char *prefix,
 	if (!command)
 		return 0;
 
-	snprintf(check_buffer, sizeof check_buffer, "%s:%s!%s@%s#%c %s%s%s :%s",
+	/* room for the sender, command and target on top of the text */
+	grow_buffer(&check_buffer, &check_buffer_len, strlen(msg) + 2000);
+	snprintf(check_buffer, check_buffer_len, "%s:%s!%s@%s#%c %s%s%s :%s",
 	         prefix,
 	         filter_sees_user_info ? source->name : "*",
 	         filter_sees_user_info ? source->username : "*",
@@ -491,7 +516,7 @@ filter_msg_user(void *data_)
 	}
 
 	bool require_bypass = (data->target_p->umodes & filter_umode) == filter_umode;
-	char *text = strcpy(clean_buffer, data->text);
+	char *text = copy_to_clean_buffer(data->text);
 	strip_colour(text);
 	strip_unprintable(text);
 	unsigned r = match_message("0", s, require_bypass, cmdname[data->msgtype], "0", data->text) |
@@ -533,7 +558,7 @@ filter_msg_channel(void *data_)
 	}
 
 	bool require_bypass = (data->chptr->mode.mode & filter_chmode) == filter_chmode;
-	char *text = strcpy(clean_buffer, data->text);
+	char *text = copy_to_clean_buffer(data->text);
 	strip_colour(text);
 	strip_unprintable(text);
 	unsigned r = match_message("0", s, require_bypass, cmdname[data->msgtype], data->chptr->chname, data->text) |
@@ -558,6 +583,43 @@ filter_msg_channel(void *data_)
 	}
 }
 
+/*
+ * A multiline batch is checked one line at a time, but a line can be sent in
+ * several pieces (draft/multiline-concat) that the reader sees joined.  Scan
+ * each line of the joined text as well.
+ */
+void
+filter_multiline_user(void *data_)
+{
+	hook_data_privmsg_user *data = data_;
+	char *copy = rb_strdup(data->text), *save = NULL;
+
+	for (char *line = rb_strtok_r(copy, "\n", &save); line != NULL && data->approved == 0;
+	     line = rb_strtok_r(NULL, "\n", &save)) {
+		hook_data_privmsg_user one = *data;
+		one.text = line;
+		filter_msg_user(&one);
+		data->approved = one.approved;
+	}
+	rb_free(copy);
+}
+
+void
+filter_multiline_channel(void *data_)
+{
+	hook_data_privmsg_channel *data = data_;
+	char *copy = rb_strdup(data->text), *save = NULL;
+
+	for (char *line = rb_strtok_r(copy, "\n", &save); line != NULL && data->approved == 0;
+	     line = rb_strtok_r(NULL, "\n", &save)) {
+		hook_data_privmsg_channel one = *data;
+		one.text = line;
+		filter_msg_channel(&one);
+		data->approved = one.approved;
+	}
+	rb_free(copy);
+}
+
 void
 filter_client_quit(void *data_)
 {
@@ -566,7 +628,7 @@ filter_client_quit(void *data_)
 	if (IsOper(s)) {
 		return;
 	}
-	char *text = strcpy(clean_buffer, data->orig_reason);
+	char *text = copy_to_clean_buffer(data->orig_reason);
 	strip_colour(text);
 	strip_unprintable(text);
 	unsigned r = match_message("0", s, false, "QUIT", NULL, data->orig_reason) |

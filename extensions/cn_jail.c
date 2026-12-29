@@ -127,6 +127,8 @@ static void mo_unjail(struct MsgBuf *, struct Client *, struct Client *, int, co
 static void jail_conf_reset(void *);
 static void jail_ignore(struct MsgBuf *, struct Client *, struct Client *, int, const char **);
 static void jail_message_handler(void *);
+static void jail_multiline_channel(void *);
+static void jail_multiline_user(void *);
 static void jail_unknown_command(void *);
 static void jail_client_exit(void *);
 static void jail_server_introduced(void *);
@@ -149,6 +151,8 @@ mapi_clist_av1 cn_jail_clist[] = { &jail_msgtab, &unjail_msgtab, NULL };
 
 mapi_hfn_list_av1 cn_jail_hfnlist[] = {
 	{ "message_handler", jail_message_handler },
+	{ "multiline_message_channel", jail_multiline_channel },
+	{ "multiline_message_user", jail_multiline_user },
 	{ "unknown_command", jail_unknown_command },
 	{ "doing_whois", jail_whois },
 	{ "doing_whois_global", jail_whois },
@@ -926,9 +930,32 @@ jail_message_handler(void *data_)
 	if ((!irccmp(cmd, "PRIVMSG") || !irccmp(cmd, "NOTICE") || !irccmp(cmd, "TAGMSG")) &&
 			msgbuf_p->n_para > 1 && !irccmp(msgbuf_p->para[1], jail_channel))
 		return;
+	/* a multiline message to the jail channel; where a batch ends up is checked again when it is sent */
+	if (!irccmp(cmd, "BATCH") && msgbuf_p->n_para > 1 && (*msgbuf_p->para[1] == '-' ||
+			(msgbuf_p->n_para > 3 && !irccmp(msgbuf_p->para[3], jail_channel))))
+		return;
 
 	entry->handler = jail_ignore;
 	entry->min_para = 0;
+}
+
+/* a batch opened before the jail must not reach anywhere else */
+static void
+jail_multiline_channel(void *data_)
+{
+	hook_data_privmsg_channel *data = data_;
+
+	if (MyClient(data->source_p) && is_jailed(data->source_p) && irccmp(data->chptr->chname, jail_channel))
+		data->approved = 1;
+}
+
+static void
+jail_multiline_user(void *data_)
+{
+	hook_data_privmsg_user *data = data_;
+
+	if (MyClient(data->source_p) && is_jailed(data->source_p))
+		data->approved = 1;
 }
 
 /* an unknown command from a jailed client gets no "Unknown command" back either */

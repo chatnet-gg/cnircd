@@ -62,6 +62,7 @@ extension_modules = [
   'm_sendbans',
   'm_shedding',
   'm_webirc',
+  'multiline',
   'network_icon',
   'no_kill_services',
   'no_oper_invis',

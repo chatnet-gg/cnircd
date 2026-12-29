@@ -825,6 +825,7 @@ set_default_conf(void)
 	ConfigFileEntry.min_nonwildcard = 4;
 	ConfigFileEntry.min_nonwildcard_simple = 3;
 	ConfigFileEntry.default_floodcount = 8;
+	ConfigFileEntry.disable_remote_labeled_response = false;
 	ConfigFileEntry.default_ident_timeout = IDENT_TIMEOUT_DEFAULT;
 	ConfigFileEntry.tkline_expire_notices = 0;
 

@@ -2,6 +2,10 @@
 
 ## cnircd (unreleased)
 
+- **Multiline messages.** `extensions/multiline` (IRCv3 `draft/multiline`, from Solanum's pending pull request #525) is
+  loaded by the ChatNet standard. Clients without it get the lines one by one. The spam filter also checks lines sent in
+  pieces, channel history keeps the lines, and jailed users can use it in the jail channel. Limits:
+  `general::multiline_max_lines` and `multiline_max_bytes`.
 - **Network icon.** Solanum's `extensions/network_icon` sends the IRCv3 `draft/ICON` ISUPPORT token; the ChatNet
   standard loads it and points `general::network_icon_url` at the chatnet.gg icon.
 - **The ChatNet standard configuration ships with the program.** It is installed in `standard/` and a server's `ircd.conf`
