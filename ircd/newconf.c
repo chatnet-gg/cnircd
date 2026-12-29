@@ -246,27 +246,6 @@ conf_set_serverinfo_network_name(void *data)
 }
 
 static void
-conf_set_serverinfo_network_icon(void *data)
-{
-	const char *url = data;
-
-	/* The value goes into ISUPPORT as is, so it must be a single token. */
-	rb_free(ServerInfo.network_icon);
-	ServerInfo.network_icon = NULL;
-
-	if(EmptyString(url))
-		return;
-
-	if(strchr(url, ' ') != NULL || strlen(url) > 300)
-	{
-		conf_report_error("Ignoring serverinfo::network_icon: it must be a URL without spaces, at most 300 characters.");
-		return;
-	}
-
-	ServerInfo.network_icon = rb_strdup(url);
-}
-
-static void
 conf_set_serverinfo_vhost(void *data)
 {
 	struct rb_sockaddr_storage addr;
@@ -2634,7 +2613,6 @@ static struct ConfEntry conf_serverinfo_table[] =
 	{ "description", 	CF_QSTRING, NULL, 0, &ServerInfo.description	},
 
 	{ "network_name", 	CF_QSTRING, conf_set_serverinfo_network_name,	0, NULL },
-	{ "network_icon", 	CF_QSTRING, conf_set_serverinfo_network_icon,	0, NULL },
 	{ "name", 		CF_QSTRING, conf_set_serverinfo_name,	0, NULL },
 	{ "sid", 		CF_QSTRING, conf_set_serverinfo_sid,	0, NULL },
 	{ "vhost", 		CF_QSTRING, conf_set_serverinfo_vhost,	0, NULL },
