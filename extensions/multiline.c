@@ -194,6 +194,43 @@ multiline_conf_info(void *data_)
 		"Maximum number of bytes allowed in a multiline batch");
 }
 
+/*
+ * As a normal channel message: only towards servers that have a member who
+ * should get it (sendto_match_servs() would reach every server, services too).
+ */
+static void
+sendto_member_servs(struct Client *source_p, struct Channel *chptr, int type, uint64_t cap, uint64_t negcap,
+	size_t n_tags, const struct MsgTag tags[], const char *pattern, ...)
+{
+	char buf[DATALEN + 1];
+	va_list args;
+	rb_dlink_node *ptr, *mptr;
+
+	va_start(args, pattern);
+	vsnprintf(buf, sizeof(buf), pattern, args);
+	va_end(args);
+
+	RB_DLINK_FOREACH(ptr, serv_list.head)
+	{
+		struct Client *server_p = ptr->data;
+
+		if (server_p == source_p->from)
+			continue;
+
+		RB_DLINK_FOREACH(mptr, chptr->members.head)
+		{
+			struct membership *msptr = mptr->data;
+
+			if (msptr->client_p->from != server_p || IsDeaf(msptr->client_p)
+					|| (type != ALL_MEMBERS && (msptr->flags & type) == 0))
+				continue;
+
+			sendto_one_tags(server_p, cap, negcap, n_tags, tags, ":%s %s", use_id(source_p), buf);
+			break;
+		}
+	}
+}
+
 static void
 send_channel_batch(struct Client *client_p, struct Client *source_p,
 	struct Channel *chptr, int type, bool opmod,
@@ -282,16 +319,16 @@ send_channel_batch(struct Client *client_p, struct Client *source_p,
 	{
 		if (opmod)
 		{
-			sendto_match_servs_tags(source_p, "*", CAP_MULTILINE | CAP_STAG | CAP_EOPMOD | servcaps, NOCAPS,
+			sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | CAP_EOPMOD | servcaps, NOCAPS,
 				n_tags, tags, "BATCH +%s draft/multiline =%s",
 				batch->id, chptr->chname);
 
-			sendto_match_servs_tags(source_p->servptr, "*", CAP_MULTILINE | CAP_STAG | servcaps, CAP_EOPMOD,
+			sendto_member_servs(source_p->servptr, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, CAP_EOPMOD,
 				n_tags, tags, "BATCH +%s draft/multiline @%s",
 				batch->id, chptr->chname);
 		}
 		else
-			sendto_match_servs_tags(source_p, "*", CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
+			sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
 				n_tags, tags, "BATCH +%s draft/multiline %s%s",
 				batch->id, status, chptr->chname);
 	}
@@ -309,16 +346,16 @@ send_channel_batch(struct Client *client_p, struct Client *source_p,
 		{
 			if (opmod)
 			{
-				sendto_match_servs_tags(source_p, "*", CAP_MULTILINE | CAP_STAG | CAP_EOPMOD | servcaps, NOCAPS,
+				sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | CAP_EOPMOD | servcaps, NOCAPS,
 					concat ? 2 : 1, inner_tags, "%s =%s :%s",
 					command, chptr->chname, data->msg.para[2]);
 
-				sendto_match_servs_tags(source_p->servptr, "*", CAP_MULTILINE | CAP_STAG | servcaps, CAP_EOPMOD,
+				sendto_member_servs(source_p->servptr, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, CAP_EOPMOD,
 					concat ? 2 : 1, inner_tags, "NOTICE @%s :<%s:%s> %s",
 					chptr->chname, source_p->name, chptr->chname, data->msg.para[2]);
 			}
 			else
-				sendto_match_servs_tags(source_p, "*", CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
+				sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
 					concat ? 2 : 1, inner_tags, "%s %s%s :%s",
 					command, status, chptr->chname, data->msg.para[2]);
 		}
@@ -339,16 +376,16 @@ send_channel_batch(struct Client *client_p, struct Client *source_p,
 		{
 			if (opmod)
 			{
-				sendto_match_servs_tags(source_p, "*", CAP_EOPMOD | servcaps, CAP_MULTILINE,
+				sendto_member_servs(source_p, chptr, type, CAP_EOPMOD | servcaps, CAP_MULTILINE,
 					n_tags, tags, "%s =%s :%s",
 					command, chptr->chname, data->msg.para[2]);
 
-				sendto_match_servs_tags(source_p->servptr, "*", servcaps, CAP_MULTILINE | CAP_EOPMOD,
+				sendto_member_servs(source_p->servptr, chptr, type, servcaps, CAP_MULTILINE | CAP_EOPMOD,
 					n_tags, tags, "NOTICE @%s :<%s:%s> %s",
 					chptr->chname, source_p->name, chptr->chname, data->msg.para[2]);
 			}
 			else
-				sendto_match_servs_tags(source_p, "*", servcaps, CAP_MULTILINE,
+				sendto_member_servs(source_p, chptr, type, servcaps, CAP_MULTILINE,
 					n_tags, tags, "%s %s%s :%s",
 					command, status, chptr->chname, data->msg.para[2]);
 		}
@@ -362,8 +399,8 @@ send_channel_batch(struct Client *client_p, struct Client *source_p,
 		0, UMODE_DEAF, chptr, 0, NULL, ":%s BATCH -%s", origin, batch->id);
 
 	if (!local)
-		sendto_match_servs(source_p, "*", CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
-			"BATCH -%s", batch->id);
+		sendto_member_servs(source_p, chptr, type, CAP_MULTILINE | CAP_STAG | servcaps, NOCAPS,
+			0, NULL, "BATCH -%s", batch->id);
 
 	/* send an echo-message */
 	if (MyClient(source_p) && IsClientCapable(source_p, CLICAP_ECHO_MESSAGE))

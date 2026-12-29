@@ -1124,6 +1124,8 @@ remote_to_opmod_channel(void)
 	SetServerCap(server, CAP_MULTILINE);
 	SetServerCap(server2, CAP_MULTILINE | CAP_CHW | CAP_EOPMOD);
 	channel->mode.mode |= MODE_OPMODERATE;
+	/* server2 is only sent ops messages if it has an op there */
+	find_channel_membership(channel, remote2_chan_p)->flags |= CHFL_CHANOP;
 
 	snprintf(line, sizeof(line), ":%s BATCH +opmod draft/multiline =%s" CRLF, remote_chan_p->id, TEST_CHANNEL);
 	client_util_parse(server, line);
@@ -1156,6 +1158,8 @@ remote_to_opmod_channel__no_eopmod(void)
 	SetServerCap(server, CAP_MULTILINE);
 	SetServerCap(server2, CAP_MULTILINE | CAP_CHW);
 	channel->mode.mode |= MODE_OPMODERATE;
+	/* server2 is only sent ops messages if it has an op there */
+	find_channel_membership(channel, remote2_chan_p)->flags |= CHFL_CHANOP;
 
 	snprintf(line, sizeof(line), ":%s BATCH +opmod draft/multiline =%s" CRLF, remote_chan_p->id, TEST_CHANNEL);
 	client_util_parse(server, line);
