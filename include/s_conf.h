@@ -314,6 +314,7 @@ struct server_info
 	char sid[4];
 	char *description;
 	char *network_name;
+	char *network_icon;
 	struct rb_sockaddr_storage bind4;
 	struct rb_sockaddr_storage bind6;
 	int default_max_clients;

@@ -339,6 +339,7 @@ init_isupport(void)
 	add_isupport("MAXLIST", isupport_maxlist, NULL);
 	add_isupport("MODES", isupport_intptr, &maxmodes);
 	add_isupport("NETWORK", isupport_stringptr, &ServerInfo.network_name);
+	add_isupport("draft/ICON", isupport_stringptr, &ServerInfo.network_icon);
 	add_isupport("STATUSMSG", isupport_string, "@+");
 	add_isupport("CASEMAPPING", isupport_string, "rfc1459");
 	add_isupport("NICKLEN", isupport_nicklen, NULL);
