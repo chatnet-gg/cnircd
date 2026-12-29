@@ -1052,4 +1052,4 @@ multiline_tag_allow(void *data_)
 	}
 }
 
-DECLARE_MODULE_AV2(multiline, multiline_modinit, multiline_moddeinit, NULL, NULL, multiline_hfn_list, multiline_cap_list, NULL, multiline_desc);
+DECLARE_MODULE_AV2(multiline, multiline_modinit, multiline_moddeinit, NULL, multiline_hlist, multiline_hfn_list, multiline_cap_list, NULL, multiline_desc);
