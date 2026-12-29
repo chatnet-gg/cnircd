@@ -2,6 +2,8 @@
 
 ## cnircd (unreleased)
 
+- **Change of real name.** `extensions/cn_setname` (IRCv3 `SETNAME`), loaded by the ChatNet standard, lets a user change
+  their real name without reconnecting.
 - **Multiline messages.** `extensions/multiline` (IRCv3 `draft/multiline`, from Solanum's pending pull request #525) is
   loaded by the ChatNet standard. Clients without it get the lines one by one. The spam filter also checks lines sent in
   pieces, channel history keeps the lines, and jailed users can use it in the jail channel. Limits:
