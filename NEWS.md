@@ -2,6 +2,8 @@
 
 ## cnircd (unreleased)
 
+- **No oper bans in the ChatNet standard.** `extensions/extb_oper` (`+b $o`) is no longer loaded; the module is still
+  built for servers that want it.
 - **Change of real name.** `extensions/cn_setname` (IRCv3 `SETNAME`), loaded by the ChatNet standard, lets a user change
   their real name without reconnecting.
 - **Multiline messages.** `extensions/multiline` (IRCv3 `draft/multiline`, from Solanum's pending pull request #525) is
